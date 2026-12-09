@@ -43,6 +43,7 @@
   background-size: 32px 32px;
 }
 
+@layer components {
 /* Neo-Brutalist Surfaces */
 .nb-card {
   background-color: #ffffff;
@@ -173,6 +174,7 @@
   letter-spacing: -0.025em;
   box-shadow: 4px 4px 0px 0px #000000;
   color: #000000;
+}
 }
 
 /* Custom Neo-Brutalist Range Slider */
