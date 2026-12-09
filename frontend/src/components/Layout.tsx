@@ -1,27 +1,30 @@
 import React, { useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import {
-  Activity,
-  AlertCircle,
-  Calculator,
-  Cloud,
-  Database,
-  DollarSign,
+  Bell,
+  ChevronDown,
   FlaskConical,
-  HardDrive,
-  LayoutDashboard,
-  Lightbulb,
+  Globe,
   Link2,
   LogOut,
   Menu,
-  Server,
-  Settings,
+  Package,
+  Search,
   ShieldAlert,
-  Wallet,
-  Workflow,
+  User,
   X,
 } from "lucide-react";
+import { api } from "../lib/api";
 import { useAppSession } from "../lib/demoContext";
+import { CloudPulseLogoIcon, formatDate } from "./StatusPrimitives";
+
+const REGION_OPTIONS = [
+  { code: "ap-south-1", label: "ap-south-1 (Mumbai)" },
+  { code: "us-east-1", label: "us-east-1 (N. Virginia)" },
+  { code: "us-west-2", label: "us-west-2 (Oregon)" },
+  { code: "eu-west-1", label: "eu-west-1 (Ireland)" },
+  { code: "ap-southeast-1", label: "ap-southeast-1 (Singapore)" },
+];
 
 export function Layout({
   onLogout,
@@ -31,194 +34,323 @@ export function Layout({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { user, isDemoMode, setDemoMode } = useAppSession();
+  const [regionOpen, setRegionOpen] = useState(false);
+  const [acctOpen, setAcctOpen] = useState(false);
+  const { user, isDemoMode, setDemoMode, connectionStatus, refreshConnectionStatus, globalSearch, setGlobalSearch } =
+    useAppSession();
+  const navigate = useNavigate();
 
-  const navGroups = [
-    {
-      label: "Command Center",
-      items: [
-        { to: "/", label: "Overview", icon: LayoutDashboard },
-        { to: "/costs", label: "Cost Analysis", icon: DollarSign },
-        { to: "/utilization", label: "Utilization", icon: Activity },
-      ],
-    },
-    {
-      label: "AWS Inventory",
-      items: [
-        { to: "/ec2", label: "EC2 Instances", icon: Server },
-        { to: "/s3", label: "S3 Storage", icon: Cloud },
-        { to: "/ebs", label: "EBS Volumes", icon: HardDrive },
-        { to: "/rds", label: "RDS Databases", icon: Database },
-        { to: "/lambda", label: "Lambda Functions", icon: Workflow },
-      ],
-    },
-    {
-      label: "Optimization & AWS Setup",
-      items: [
-        { to: "/recommendations", label: "Recommendations", icon: Lightbulb },
-        { to: "/simulator", label: "What-If Simulator", icon: Calculator },
-        { to: "/budgets", label: "Budgets & Alerts", icon: Wallet },
-        { to: "/connect-aws", label: "Connect AWS Account", icon: Link2 },
-        { to: "/settings", label: "Profile & Connections", icon: Settings },
-      ],
-    },
-    ...(user.role === "admin"
-      ? [
-          {
-            label: "Platform Administration",
-            items: [{ to: "/admin", label: "Admin Operations", icon: ShieldAlert }],
-          },
-        ]
-      : []),
+  const activeRegionCode = connectionStatus?.region || "ap-south-1";
+  const activeRegionLabel =
+    REGION_OPTIONS.find((r) => r.code === activeRegionCode)?.label || `${activeRegionCode}`;
+
+  const navItems = [
+    { to: "/dashboard", label: "⚡ PULSE OVERVIEW" },
+    { to: "/resources", label: "🔍 RESOURCE DISCOVERY" },
+    { to: "/costs", label: "💰 COST OPTIMIZER" },
+    { to: "/simulator", label: "📊 SAVINGS SIMULATOR" },
+    { to: "/budgets", label: "🔔 BUDGETS & ALERTS" },
+    { to: "/settings", label: "⚙️ AWS STS SETTINGS" },
+    { to: "/connect-aws", label: "🔗 CONNECT AWS ACCOUNT" },
+    ...(user.role === "admin" ? [{ to: "/admin", label: "🛡️ ADMIN OPERATIONS" }] : []),
   ];
 
+  const handleGlobalSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    navigate(`/resources${globalSearch.trim() ? `?q=${encodeURIComponent(globalSearch.trim())}` : ""}`);
+    setMobileOpen(false);
+  };
+
+  const handleRegionSelect = async (code: string) => {
+    setRegionOpen(false);
+    if (!connectionStatus?.connected) {
+      navigate("/connect-aws");
+      return;
+    }
+    try {
+      await api.updateSettings({ aws_region: code });
+      await refreshConnectionStatus();
+      navigate(0);
+    } catch {
+      // ignore if unconnected
+    }
+  };
+
   const sidebarContent = (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-[#1f283a] px-5 py-4">
+    <div className="flex h-full flex-col bg-[#171e19] text-[#b7c6c2]">
+      <div className="flex items-center justify-between border-b-2 border-[#000000] px-5 py-4 lg:hidden">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-indigo-500 text-slate-950 shadow-md shadow-sky-500/20">
-            <Activity className="h-4 w-4 stroke-[2.5]" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold tracking-tight text-slate-100">CloudPulse V2</div>
-            <div className="text-[11px] text-slate-400">Multi-Tenant FinOps</div>
-          </div>
+          <CloudPulseLogoIcon size={36} />
+          <span className="font-display text-lg font-extrabold uppercase tracking-tighter text-[#ffe17c]">
+            CLOUDPULSE
+          </span>
         </div>
         <button
           onClick={() => setMobileOpen(false)}
-          className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 lg:hidden"
+          className="rounded-xl border-2 border-[#000000] bg-[#ffe17c] p-1 text-[#000000]"
           aria-label="Close navigation"
         >
           <X className="h-5 w-5" />
         </button>
       </div>
 
-      {/* Demo Mode Toggle */}
-      <div className="border-b border-[#1f283a] px-4 py-3">
-        <button
-          onClick={() => setDemoMode(!isDemoMode)}
-          className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
-            isDemoMode
-              ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
-              : "border-[#253045] bg-[#131926] text-slate-300 hover:border-slate-500"
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <FlaskConical className="h-3.5 w-3.5 text-fuchsia-400" />
-            Demo Mode
-          </span>
-          <span className="font-mono text-[11px]">{isDemoMode ? "ON" : "OFF"}</span>
-        </button>
-      </div>
-
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-        {navGroups.map((group) => (
-          <div key={group.label}>
-            <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              {group.label}
-            </div>
-            <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.to === "/"}
-                    onClick={() => setMobileOpen(false)}
-                    className={({ isActive }) =>
-                      `flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                        isActive
-                          ? "bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-500/30"
-                          : "text-slate-400 hover:bg-[#161d2c] hover:text-slate-100"
-                      }`
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </NavLink>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </nav>
-
-      <div className="border-t border-[#1f283a] p-3">
-        <div className="mb-2 flex items-center gap-2 rounded-lg bg-[#0d111a] px-3 py-2 text-xs text-slate-400">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span>Tenant-isolated read-only STS.</span>
-        </div>
-        <div className="flex items-center justify-between gap-2 px-2 py-1">
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-slate-100">{user.email || user.username}</div>
-            <div className="text-[10px] uppercase tracking-wide text-slate-500">
-              {user.role} &middot; {user.auth_provider === "cognito" ? "Cognito" : "Local Admin"}
-            </div>
-          </div>
-          <button
-            onClick={onLogout}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-rose-300"
-            title="Sign out"
+      {/* Navigation Links */}
+      <nav className="flex-1 space-y-2.5 overflow-y-auto px-4 py-5">
+        {navItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            onClick={() => setMobileOpen(false)}
+            className={({ isActive }) =>
+              `block rounded-xl px-3.5 py-2.5 font-sans text-xs font-bold uppercase tracking-wide transition ${
+                isActive
+                  ? "border-2 border-[#000000] bg-[#b7c6c2] text-[#000000] shadow-[4px_4px_0px_0px_#ffe17c]"
+                  : "border-2 border-transparent text-[#b7c6c2] hover:text-[#ffe17c]"
+              }`
+            }
           >
-            <LogOut className="h-3.5 w-3.5" />
-            Exit
+            {item.label}
+          </NavLink>
+        ))}
+
+        {/* Demo Mode Mechanical Toggle */}
+        <div className="pt-3">
+          <button
+            type="button"
+            onClick={() => setDemoMode(!isDemoMode)}
+            className={`flex w-full items-center justify-between rounded-xl border-2 border-[#000000] px-3.5 py-2.5 text-xs font-bold uppercase transition ${
+              isDemoMode
+                ? "bg-[#ffe17c] text-[#000000] shadow-[4px_4px_0px_0px_#b7c6c2]"
+                : "bg-[#000000] text-[#b7c6c2] hover:text-[#ffe17c]"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <FlaskConical className="h-4 w-4" />
+              DEMO MODE
+            </span>
+            <span className="font-mono">{isDemoMode ? "ON" : "OFF"}</span>
           </button>
         </div>
+      </nav>
+
+      {/* Bottom Sidebar STS Status Box */}
+      <div className="space-y-3 border-t-2 border-[#000000] p-4">
+        <div className="rounded-xl border-2 border-[#000000] bg-[#ffe17c] p-3 text-[#000000] shadow-[4px_4px_0px_0px_#000000]">
+          <div className="font-display text-xs font-extrabold uppercase tracking-tight">
+            STS SESSION:{" "}
+            {isDemoMode
+              ? "DEMO SANDBOX"
+              : connectionStatus?.connected
+              ? "ACTIVE"
+              : "NOT CONNECTED"}
+          </div>
+          <div className="mt-1 font-mono text-[11px] font-medium text-[#000000]/80">
+            {isDemoMode
+              ? "Sample dataset active"
+              : connectionStatus?.last_verified_at
+              ? `Sync: ${formatDate(connectionStatus.last_verified_at)}`
+              : "Connect IAM Role via STS"}
+          </div>
+        </div>
+
+        <button
+          onClick={onLogout}
+          className="nb-btn nb-btn-white w-full justify-between text-xs uppercase"
+        >
+          <span className="truncate">{user.email || user.username}</span>
+          <span className="inline-flex items-center gap-1">
+            <LogOut className="h-3.5 w-3.5" /> EXIT
+          </span>
+        </button>
       </div>
     </div>
   );
 
   return (
-    <div className="flex min-h-screen bg-[#0b0e14] text-slate-100">
-      <aside className="hidden w-64 shrink-0 border-r border-[#1f283a] bg-[#0e121b] lg:block">
-        <div className="sticky top-0 h-screen">{sidebarContent}</div>
-      </aside>
-
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/70" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-10 w-64 border-r border-[#1f283a] bg-[#0e121b]">
-            {sidebarContent}
-          </aside>
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#1f283a] bg-[#0b0e14]/90 px-4 py-3 backdrop-blur lg:hidden">
+    <div className="flex min-h-screen flex-col bg-[#f4f4f5] text-[#000000]">
+      {/* Persistent Top Navigation Bar */}
+      <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-3 border-b-2 border-[#000000] bg-[#ffe17c] px-4 lg:px-6">
+        {/* Left: Brand */}
+        <div className="flex items-center gap-3">
           <button
             onClick={() => setMobileOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#232c3f] bg-[#131824] px-2.5 py-1.5 text-sm text-slate-200"
+            className="nb-btn nb-btn-white px-2.5 py-2 lg:hidden"
+            aria-label="Open menu"
           >
             <Menu className="h-4 w-4" />
-            Menu
           </button>
-          <span className="text-sm font-semibold text-slate-100">CloudPulse V2</span>
-          <button onClick={onLogout} className="text-xs text-slate-400 hover:text-rose-300">
-            Sign out
-          </button>
-        </header>
-
-        {isDemoMode && (
-          <div className="border-b border-fuchsia-500/30 bg-fuchsia-950/30 px-4 py-2 text-xs text-fuchsia-200">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <FlaskConical className="h-4 w-4 text-fuchsia-400" />
-                <span>
-                  <strong>DEMO DATA MODE ACTIVE:</strong> Displaying isolated sample AWS inventory, utilization, and billing data. No live AWS account is queried.
-                </span>
+          <NavLink to="/dashboard" className="flex items-center gap-2.5">
+            <CloudPulseLogoIcon size={40} />
+            <div className="hidden sm:block">
+              <div className="font-display text-xl font-extrabold uppercase leading-none tracking-tighter text-[#000000]">
+                CLOUDPULSE
               </div>
-              <button
-                onClick={() => setDemoMode(false)}
-                className="rounded border border-fuchsia-400/40 bg-fuchsia-500/20 px-2.5 py-1 font-medium text-fuchsia-100 hover:bg-fuchsia-500/30"
-              >
-                Exit Demo Mode
-              </button>
+              <div className="font-sans text-[10px] font-bold uppercase tracking-wider text-[#000000]/75">
+                AWS RESOURCE INTELLIGENCE
+              </div>
             </div>
+          </NavLink>
+        </div>
+
+        {/* Center: Global Resource Search */}
+        <form onSubmit={handleGlobalSearchSubmit} className="hidden max-w-md flex-1 md:block">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#000000]" />
+            <input
+              type="text"
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              placeholder="Search EC2, S3, RDS, ARNs..."
+              className="nb-input py-1.5 pl-9 pr-3 font-mono text-xs"
+            />
+          </div>
+        </form>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-2">
+          {/* Region Switcher Pill */}
+          <div className="relative hidden sm:block">
+            <button
+              type="button"
+              onClick={() => {
+                setRegionOpen(!regionOpen);
+                setAcctOpen(false);
+              }}
+              className="nb-btn nb-btn-white px-3 py-1.5 text-xs"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span className="font-mono">{activeRegionLabel}</span>
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+            {regionOpen && (
+              <div className="nb-card absolute right-0 mt-2 w-56 p-1.5">
+                {REGION_OPTIONS.map((r) => (
+                  <button
+                    key={r.code}
+                    type="button"
+                    onClick={() => handleRegionSelect(r.code)}
+                    className={`block w-full rounded-lg px-3 py-1.5 text-left font-mono text-xs font-medium ${
+                      r.code === activeRegionCode
+                        ? "bg-[#ffe17c] font-bold text-[#000000]"
+                        : "hover:bg-[#f4f4f5]"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* AWS Account Switcher Pill */}
+          <div className="relative hidden xl:block">
+            <button
+              type="button"
+              onClick={() => {
+                setAcctOpen(!acctOpen);
+                setRegionOpen(false);
+              }}
+              className="nb-btn nb-btn-white px-3 py-1.5 text-xs"
+            >
+              <Package className="h-3.5 w-3.5" />
+              <span className="font-mono">
+                {isDemoMode
+                  ? "DEMO SANDBOX"
+                  : connectionStatus?.connected
+                  ? `AWS (${connectionStatus.account_id_masked})`
+                  : "NO AWS ACCOUNT"}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+            {acctOpen && (
+              <div className="nb-card absolute right-0 mt-2 w-60 space-y-1 p-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAcctOpen(false);
+                    navigate("/connect-aws");
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 font-bold hover:bg-[#ffe17c]"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  CONNECT / SWITCH AWS ACCOUNT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDemoMode(!isDemoMode);
+                    setAcctOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 font-bold hover:bg-[#b7c6c2]"
+                >
+                  <FlaskConical className="h-3.5 w-3.5" />
+                  {isDemoMode ? "EXIT DEMO MODE" : "ENABLE DEMO MODE"}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Notification Bell */}
+          <button
+            type="button"
+            onClick={() => navigate("/budgets")}
+            className="nb-btn nb-btn-white relative px-2.5 py-2"
+            title="Budgets & Alerts"
+          >
+            <Bell className="h-4 w-4" />
+            <span className="absolute -right-1 -top-1 h-3 w-3 rounded border-2 border-[#000000] bg-[#ffe17c]" />
+          </button>
+
+          {/* User Profile Pill */}
+          <button
+            type="button"
+            onClick={() => navigate(user.role === "admin" ? "/admin" : "/settings")}
+            className="nb-btn nb-btn-sage px-3 py-1.5 text-xs uppercase"
+            title="Profile & Settings"
+          >
+            {user.role === "admin" ? <ShieldAlert className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
+            <span className="hidden max-w-[120px] truncate md:inline">{user.email || user.username}</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* Desktop Sidebar */}
+        <aside className="hidden w-64 shrink-0 border-r-2 border-[#000000] bg-[#171e19] lg:block">
+          <div className="sticky top-16 h-[calc(100vh-4rem)]">{sidebarContent}</div>
+        </aside>
+
+        {/* Mobile Drawer */}
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div className="fixed inset-0 bg-[#000000]/75" onClick={() => setMobileOpen(false)} />
+            <aside className="relative z-10 w-64 border-r-2 border-[#000000] bg-[#171e19]">
+              {sidebarContent}
+            </aside>
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-7xl flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {isDemoMode && (
+            <div className="nb-dots-yellow border-b-2 border-[#000000] px-4 py-2 text-xs text-[#000000]">
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold">
+                  <FlaskConical className="h-4 w-4" />
+                  <span>
+                    DEMO DATA MODE ACTIVE: EXPLORING ISOLATED SAMPLE DATA (NOT LIVE AWS).
+                  </span>
+                </div>
+                <button onClick={() => setDemoMode(false)} className="nb-btn nb-btn-white px-3 py-1 text-xs uppercase">
+                  EXIT DEMO MODE
+                </button>
+              </div>
+            </div>
+          )}
+
+          <main className="mx-auto w-full max-w-7xl flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
+            {children}
+          </main>
+        </div>
       </div>
     </div>
   );

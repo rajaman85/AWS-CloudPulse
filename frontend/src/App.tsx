@@ -6,11 +6,7 @@ import type { UserProfile } from "./types/api";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { Ec2Page } from "./pages/Ec2Page";
-import { S3Page } from "./pages/S3Page";
-import { EbsPage } from "./pages/EbsPage";
-import { RdsPage } from "./pages/RdsPage";
-import { LambdaPage } from "./pages/LambdaPage";
+import { ResourceDiscoveryPage } from "./pages/ResourceDiscoveryPage";
 import { CostAnalysisPage } from "./pages/CostAnalysisPage";
 import { UtilizationPage } from "./pages/UtilizationPage";
 import { RecommendationsPage } from "./pages/RecommendationsPage";
@@ -24,6 +20,7 @@ import { LoadingState } from "./components/StatusPrimitives";
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [stsDraft, setStsDraft] = useState<{ roleArn: string; externalId: string; region: string } | null>(null);
 
   const loadSession = async () => {
     try {
@@ -42,9 +39,9 @@ export default function App() {
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0b0e14] p-6">
+      <div className="nb-dots-charcoal flex min-h-screen items-center justify-center p-6">
         <div className="w-full max-w-sm">
-          <LoadingState label="Verifying CloudPulse V2 session..." />
+          <LoadingState label="VERIFYING CLOUDPULSE SESSION..." />
         </div>
       </div>
     );
@@ -53,7 +50,8 @@ export default function App() {
   if (!user) {
     return (
       <LoginPage
-        onSuccess={() => {
+        onSuccess={(draft) => {
+          setStsDraft(draft || null);
           setCheckingAuth(true);
           loadSession();
         }}
@@ -68,6 +66,7 @@ export default function App() {
       // ignore
     }
     sessionStorage.removeItem("cloudpulse_demo_mode");
+    setStsDraft(null);
     setUser(null);
   };
 
@@ -76,21 +75,23 @@ export default function App() {
       <BrowserRouter>
         <Layout onLogout={handleLogout}>
           <Routes>
-            <Route path="/" element={<OverviewPage />} />
-            <Route path="/ec2" element={<Ec2Page />} />
-            <Route path="/s3" element={<S3Page />} />
-            <Route path="/ebs" element={<EbsPage />} />
-            <Route path="/rds" element={<RdsPage />} />
-            <Route path="/lambda" element={<LambdaPage />} />
+            <Route path="/" element={<Navigate to={stsDraft ? "/connect-aws" : "/dashboard"} replace />} />
+            <Route path="/dashboard" element={<OverviewPage />} />
+            <Route path="/resources" element={<ResourceDiscoveryPage />} />
+            <Route path="/ec2" element={<ResourceDiscoveryPage initialTab="ec2" />} />
+            <Route path="/s3" element={<ResourceDiscoveryPage initialTab="s3" />} />
+            <Route path="/ebs" element={<ResourceDiscoveryPage initialTab="ebs" />} />
+            <Route path="/rds" element={<ResourceDiscoveryPage initialTab="rds" />} />
+            <Route path="/lambda" element={<ResourceDiscoveryPage initialTab="lambda" />} />
             <Route path="/costs" element={<CostAnalysisPage />} />
             <Route path="/utilization" element={<UtilizationPage />} />
             <Route path="/recommendations" element={<RecommendationsPage />} />
             <Route path="/simulator" element={<SimulatorPage />} />
             <Route path="/budgets" element={<BudgetsPage />} />
-            <Route path="/connect-aws" element={<ConnectAwsPage />} />
+            <Route path="/connect-aws" element={<ConnectAwsPage initialDraft={stsDraft} />} />
             <Route path="/settings" element={<SettingsPage onAccountDeleted={() => setUser(null)} />} />
             {user.role === "admin" && <Route path="/admin" element={<AdminDashboardPage />} />}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </Layout>
       </BrowserRouter>

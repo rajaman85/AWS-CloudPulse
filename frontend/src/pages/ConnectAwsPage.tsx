@@ -1,16 +1,25 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Copy, ExternalLink, Lock, ShieldCheck, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { ConnectionSummary, OnboardingStartResponse } from "../types/api";
 import { PageHeader, ResourceStateBadge, formatDate } from "../components/StatusPrimitives";
 
 const REGIONS = ["ap-south-1", "us-east-1", "us-west-2", "eu-west-1", "ap-southeast-1"];
 
-export function ConnectAwsPage() {
-  const [accountId, setAccountId] = useState("");
-  const [region, setRegion] = useState("ap-south-1");
+export function ConnectAwsPage({
+  initialDraft,
+}: {
+  initialDraft?: { roleArn: string; externalId: string; region: string } | null;
+}) {
+  const { refreshConnectionStatus } = useAppSession();
+  const [accountId, setAccountId] = useState(() => {
+    const match = initialDraft?.roleArn.match(/^arn:aws:iam::(\d{12}):role\//);
+    return match ? match[1] : "";
+  });
+  const [region, setRegion] = useState(initialDraft?.region || "ap-south-1");
   const [onboarding, setOnboarding] = useState<OnboardingStartResponse | null>(null);
-  const [roleArn, setRoleArn] = useState("");
+  const [roleArn, setRoleArn] = useState(initialDraft?.roleArn || "");
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
   const [verifiedConn, setVerifiedConn] = useState<ConnectionSummary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -22,7 +31,8 @@ export function ConnectAwsPage() {
       const list = await api.connections();
       setConnections(list);
       const active = list.find((c) => c.connection_status === "connected") || null;
-      if (active) setVerifiedConn(active);
+      setVerifiedConn(active);
+      await refreshConnectionStatus();
     } catch {
       // ignore
     }
@@ -30,6 +40,7 @@ export function ConnectAwsPage() {
 
   useEffect(() => {
     loadConnections();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleStart = async (e: React.FormEvent) => {
@@ -39,7 +50,9 @@ export function ConnectAwsPage() {
     try {
       const res = await api.startOnboarding(accountId.trim(), region);
       setOnboarding(res);
-      setRoleArn(`arn:aws:iam::${accountId.trim()}:role/${res.recommended_role_name}`);
+      if (!roleArn.trim()) {
+        setRoleArn(`arn:aws:iam::${accountId.trim()}:role/${res.recommended_role_name}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate onboarding parameters.");
     } finally {
@@ -85,87 +98,92 @@ export function ConnectAwsPage() {
 
   const copyText = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
-    setCopiedMsg(`${label} copied`);
+    setCopiedMsg(`${label.toUpperCase()} COPIED`);
     setTimeout(() => setCopiedMsg(null), 2000);
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Connect AWS Account"
-        subtitle="Connect your personal or organization AWS account using a read-only cross-account IAM Role + unique ExternalId."
+        title="CONNECT AWS ACCOUNT"
+        subtitle="Zero-key Cross-Account IAM Role onboarding via AWS STS AssumeRole + unique ExternalId."
       />
 
       {error && (
-        <div className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">
-          {error}
-        </div>
+        <div className="nb-card bg-[#171e19] px-4 py-3 text-sm font-bold text-[#ffe17c]">{error}</div>
       )}
       {copiedMsg && (
-        <div className="rounded-lg border border-sky-500/30 bg-sky-950/30 px-4 py-2 text-xs text-sky-200">
+        <div className="nb-card bg-[#b7c6c2] px-4 py-2 text-xs font-extrabold uppercase text-[#000000]">
           {copiedMsg}
         </div>
       )}
 
-      {/* STEP 1: Security Explanation */}
-      <div className="cp-card p-5">
+      {/* Step 1: Explanation */}
+      <div className="nb-card bg-[#ffe17c] p-5">
         <div className="flex items-start gap-3">
-          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
-          <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-slate-100">Step 1: Zero-Key Cross-Account Security Model</h2>
-            <p className="text-xs leading-relaxed text-slate-300">
-              CloudPulse <strong>never</strong> asks for your AWS root password, MFA codes, or permanent IAM access/secret keys.
-              Instead, you deploy a transparent CloudFormation stack in your own AWS account creating{" "}
-              <span className="font-mono text-sky-300">CloudPulseCustomerRole</span> with strictly read-only permissions and a unique{" "}
-              <span className="font-mono text-sky-300">sts:ExternalId</span> condition trusting only CloudPulse&apos;s EC2 IAM role.
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#000000] bg-[#000000] text-[#ffe17c]">
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <span className="nb-badge bg-[#ffffff]">[STEP 1 · READ-ONLY IAM ROLE]</span>
+            <h2 className="mt-2 font-display text-lg font-extrabold uppercase">
+              NEVER SHARE ROOT PASSWORDS OR ACCESS KEYS
+            </h2>
+            <p className="mt-1 text-xs font-medium leading-relaxed text-[#000000]">
+              Deploy our inspectable CloudFormation stack in your own AWS Console to create{" "}
+              <span className="font-mono font-bold">CloudPulseCustomerRole</span> with strictly read-only permissions and a unique{" "}
+              <span className="font-mono font-bold">sts:ExternalId</span> condition trusting only CloudPulse&apos;s EC2 IAM role.
             </p>
           </div>
         </div>
       </div>
 
-      {/* STEP 8: Active Verified Connection Card */}
+      {/* Step 8: Active Verified Connection */}
       {verifiedConn && (
-        <div className="cp-card border-emerald-500/30 p-5">
+        <div className="nb-card-lg bg-[#b7c6c2] p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-100">Step 8: Connected AWS Account</h2>
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#000000]" />
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-lg font-extrabold uppercase">STEP 8: CONNECTED AWS ACCOUNT</h2>
                   <ResourceStateBadge state={verifiedConn.connection_status} />
                 </div>
-                <div className="grid grid-cols-1 gap-x-6 gap-y-1 pt-1 text-xs text-slate-300 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-1 text-xs font-bold sm:grid-cols-2">
                   <div>
-                    AWS Account ID: <span className="font-mono text-slate-100">{verifiedConn.aws_account_id_masked}</span>
+                    ACCOUNT ID: <span className="font-mono">{verifiedConn.aws_account_id_masked}</span>
                   </div>
                   <div>
-                    Region: <span className="font-mono text-sky-300">{verifiedConn.region}</span>
+                    REGION: <span className="font-mono">{verifiedConn.region}</span>
                   </div>
-                  <div>Connected Date: {formatDate(verifiedConn.connected_at)}</div>
-                  <div>Last Verified: {formatDate(verifiedConn.last_verified_at)}</div>
+                  <div>CONNECTED: {formatDate(verifiedConn.connected_at)}</div>
+                  <div>LAST VERIFIED: {formatDate(verifiedConn.last_verified_at)}</div>
                 </div>
               </div>
             </div>
             <button
               onClick={() => handleDisconnect(verifiedConn.id)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-900/40"
+              className="nb-btn nb-btn-charcoal text-xs uppercase"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Disconnect AWS Account
+              DISCONNECT AWS
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 2: Generate Unique ExternalId */}
-      <form onSubmit={handleStart} className="cp-card space-y-4 p-5">
-        <h2 className="text-sm font-semibold text-slate-100">
-          Step 2: Enter Your AWS Account ID &amp; Generate Unique ExternalId
-        </h2>
+      {/* Step 2: Generate ExternalId */}
+      <form onSubmit={handleStart} className="nb-card-lg space-y-4 p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-base font-extrabold uppercase">
+            STEP 2: GENERATE UNIQUE EXTERNAL ID &amp; TEMPLATE
+          </h2>
+          <span className="nb-badge bg-[#b7c6c2]">CRYPTOGRAPHICALLY RANDOM</span>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs text-slate-400">12-Digit AWS Account ID</label>
+            <label className="mb-1.5 block text-xs font-bold uppercase">12-Digit AWS Account ID</label>
             <input
               type="text"
               pattern="\d{12}"
@@ -173,13 +191,13 @@ export function ConnectAwsPage() {
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
               placeholder="123456789012"
-              className="cp-input font-mono"
+              className="nb-input font-mono"
               required
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-400">Primary Region</label>
-            <select value={region} onChange={(e) => setRegion(e.target.value)} className="cp-input font-mono">
+            <label className="mb-1.5 block text-xs font-bold uppercase">Target Region</label>
+            <select value={region} onChange={(e) => setRegion(e.target.value)} className="nb-input font-mono">
               {REGIONS.map((r) => (
                 <option key={r} value={r}>
                   {r}
@@ -188,120 +206,113 @@ export function ConnectAwsPage() {
             </select>
           </div>
           <div className="flex items-end">
-            <button type="submit" disabled={loading} className="cp-btn-primary w-full">
-              {loading ? "Generating..." : "Generate ExternalId & Template"}
+            <button type="submit" disabled={loading} className="nb-btn nb-btn-primary w-full text-xs uppercase">
+              {loading ? "GENERATING..." : "GENERATE EXTERNAL ID →"}
             </button>
           </div>
         </div>
       </form>
 
-      {/* STEPS 3-7: CloudFormation Deploy & Role ARN Verification */}
+      {/* Steps 3-7 */}
       {onboarding && (
         <div className="space-y-5">
-          <div className="cp-card space-y-4 p-5">
+          <div className="nb-card-lg space-y-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">
-                Steps 3 &amp; 4: Inspect Template &amp; Deploy Stack in Your AWS Console
+              <h2 className="font-display text-base font-extrabold uppercase">
+                STEPS 3 &amp; 4: DEPLOY CLOUDFORMATION IN YOUR AWS CONSOLE
               </h2>
               <a
                 href={onboarding.cloudformation_quick_create_url}
                 target="_blank"
                 rel="noreferrer"
-                className="cp-btn-secondary text-xs"
+                className="nb-btn nb-btn-yellow text-xs uppercase"
               >
-                <ExternalLink className="h-3.5 w-3.5 text-sky-400" />
-                Open AWS CloudFormation Console
+                <ExternalLink className="h-3.5 w-3.5" />
+                OPEN AWS CLOUDFORMATION →
               </a>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 rounded-lg bg-[#0d111a] p-4 text-xs sm:grid-cols-2">
-              <div>
-                <div className="text-slate-400">CloudPulse Platform Role ARN (Trusted Principal)</div>
-                <div className="mt-1 flex items-center justify-between gap-2 font-mono text-slate-200">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="nb-subcard p-3.5">
+                <div className="text-[11px] font-bold uppercase">CloudPulse Platform Role ARN</div>
+                <div className="mt-1 flex items-center justify-between gap-2 font-mono text-xs">
                   <span className="truncate">{onboarding.platform_role_arn}</span>
                   <button
                     type="button"
                     onClick={() => copyText(onboarding.platform_role_arn, "Platform Role ARN")}
-                    className="shrink-0 text-sky-400 hover:text-sky-300"
+                    className="nb-btn nb-btn-white px-2 py-1 text-[11px]"
                   >
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-3 w-3" />
                   </button>
                 </div>
               </div>
-              <div>
-                <div className="text-slate-400">Generated Unique ExternalId (Keep Private)</div>
-                <div className="mt-1 flex items-center justify-between gap-2 font-mono text-emerald-300">
+              <div className="nb-subcard bg-[#ffe17c] p-3.5">
+                <div className="text-[11px] font-bold uppercase">Unique ExternalId (Private)</div>
+                <div className="mt-1 flex items-center justify-between gap-2 font-mono text-xs font-bold">
                   <span className="truncate">{onboarding.external_id}</span>
                   <button
                     type="button"
                     onClick={() => copyText(onboarding.external_id, "ExternalId")}
-                    className="shrink-0 text-sky-400 hover:text-sky-300"
+                    className="nb-btn nb-btn-white px-2 py-1 text-[11px]"
                   >
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-3 w-3" />
                   </button>
                 </div>
               </div>
             </div>
 
-            <p className="text-xs text-slate-300">
-              Sign in to your own AWS Management Console (your login &amp; MFA stay completely under your control), go to{" "}
-              <strong>CloudFormation &rarr; Create stack &rarr; With new resources</strong>, upload or paste the template below,
-              and pass the <strong>Platform Role ARN</strong> and <strong>ExternalId</strong> parameters shown above.
-            </p>
-
             <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs text-slate-400">
+              <div className="mb-1.5 flex items-center justify-between text-xs font-bold uppercase">
                 <span>Inspectable CloudFormation YAML (`cloudpulse-customer-role.yaml`)</span>
                 <button
                   type="button"
                   onClick={() => copyText(onboarding.cloudformation_template_yaml, "CloudFormation YAML")}
-                  className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
+                  className="nb-btn nb-btn-sage px-2.5 py-1 text-[11px]"
                 >
-                  <Copy className="h-3.5 w-3.5" /> Copy YAML
+                  <Copy className="h-3 w-3" /> COPY YAML
                 </button>
               </div>
-              <pre className="max-h-64 overflow-auto rounded-lg border border-[#232c3f] bg-[#0a0d13] p-3 font-mono text-[11px] text-slate-300">
+              <pre className="max-h-64 overflow-auto rounded-xl border-2 border-[#000000] bg-[#171e19] p-4 font-mono text-[11px] text-[#ffe17c]">
                 {onboarding.cloudformation_template_yaml}
               </pre>
             </div>
           </div>
 
-          <form onSubmit={handleVerify} className="cp-card space-y-4 p-5">
-            <h2 className="text-sm font-semibold text-slate-100">
-              Steps 5, 6 &amp; 7: Paste Generated Role ARN &amp; Verify via STS AssumeRole
+          <form onSubmit={handleVerify} className="nb-card-lg space-y-4 p-5">
+            <h2 className="font-display text-base font-extrabold uppercase">
+              STEPS 5, 6 &amp; 7: ENTER ROLE ARN &amp; VERIFY VIA STS ASSUMEROLE
             </h2>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Customer IAM Role ARN (from CloudFormation Outputs)</label>
+              <label className="mb-1.5 block text-xs font-bold uppercase">Customer IAM Role ARN</label>
               <input
                 type="text"
                 value={roleArn}
                 onChange={(e) => setRoleArn(e.target.value)}
                 placeholder="arn:aws:iam::123456789012:role/CloudPulseCustomerRole"
-                className="cp-input font-mono"
+                className="nb-input font-mono"
                 required
               />
             </div>
-            <button type="submit" disabled={loading} className="cp-btn-primary">
+            <button type="submit" disabled={loading} className="nb-btn nb-btn-primary uppercase">
               <Lock className="h-4 w-4" />
-              {loading ? "Assuming Role & Verifying Identity..." : "Verify & Connect AWS Account"}
+              {loading ? "VERIFYING STS IDENTITY..." : "VERIFY & CONNECT AWS ACCOUNT →"}
             </button>
           </form>
         </div>
       )}
 
-      {/* Connection History */}
       {connections.length > 0 && (
-        <div className="cp-card p-5">
-          <h3 className="mb-3 text-sm font-semibold text-slate-100">Your AWS Connection History</h3>
-          <div className="divide-y divide-[#1e2637] text-xs">
+        <div className="nb-card p-5">
+          <h3 className="mb-3 font-display text-base font-extrabold uppercase">YOUR AWS CONNECTION HISTORY</h3>
+          <div className="space-y-2">
             {connections.map((c) => (
-              <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div className="space-y-0.5">
-                  <div className="font-mono text-slate-200">
-                    Account {c.aws_account_id_masked} &middot; {c.region}
+              <div key={c.id} className="nb-subcard flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                <div>
+                  <div className="font-mono font-bold">
+                    ACCOUNT {c.aws_account_id_masked} &middot; {c.region}
                   </div>
-                  <div className="text-slate-500">
-                    Last verified: {formatDate(c.last_verified_at)} &middot; Last synced: {formatDate(c.last_synced_at)}
+                  <div className="mt-0.5 text-[#000000]/70">
+                    VERIFIED: {formatDate(c.last_verified_at)} &middot; SYNCED: {formatDate(c.last_synced_at)}
                   </div>
                 </div>
                 <ResourceStateBadge state={c.connection_status} />

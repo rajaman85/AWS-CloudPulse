@@ -84,15 +84,15 @@ export function UtilizationPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Resource Utilization (CloudWatch)"
-        subtitle="Historical telemetry across 1h, 24h, 7d, and 30d windows. Memory/disk require CloudWatch Agent."
+        title="RESOURCE UTILIZATION"
+        subtitle="Historical CloudWatch telemetry across 1h, 24h, 7d, and 30d windows. Memory/disk require CloudWatch Agent."
         onRefresh={() => fetchMetrics(true)}
         refreshing={loading}
       />
 
-      <div className="cp-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
+      <div className="nb-card grid grid-cols-1 gap-4 p-4 sm:grid-cols-4">
         <div>
-          <label className="mb-1 block text-xs text-slate-400">Resource Type</label>
+          <label className="mb-1.5 block text-xs font-bold uppercase">Resource Type</label>
           <select
             value={resourceType}
             onChange={(e) => {
@@ -100,7 +100,7 @@ export function UtilizationPage() {
               setResourceId("");
               setMetrics(null);
             }}
-            className="cp-input"
+            className="nb-input text-xs font-bold"
           >
             <option value="ec2">EC2 Instance</option>
             <option value="rds">RDS Database</option>
@@ -110,9 +110,9 @@ export function UtilizationPage() {
         </div>
 
         <div className="sm:col-span-2">
-          <label className="mb-1 block text-xs text-slate-400">Resource Identifier</label>
+          <label className="mb-1.5 block text-xs font-bold uppercase">Resource Identifier</label>
           {discoveredIds.length > 0 ? (
-            <select value={resourceId} onChange={(e) => setResourceId(e.target.value)} className="cp-input font-mono">
+            <select value={resourceId} onChange={(e) => setResourceId(e.target.value)} className="nb-input font-mono text-xs">
               {discoveredIds.map((id) => (
                 <option key={id} value={id}>
                   {id}
@@ -124,23 +124,22 @@ export function UtilizationPage() {
               type="text"
               value={resourceId}
               onChange={(e) => setResourceId(e.target.value)}
-              placeholder={`Enter ${resourceType.toUpperCase()} ID or discover resources first`}
-              className="cp-input font-mono"
+              placeholder={`Enter ${resourceType.toUpperCase()} ID`}
+              className="nb-input font-mono text-xs"
             />
           )}
         </div>
 
         <div>
-          <label className="mb-1 block text-xs text-slate-400">Time Range</label>
-          <div className="grid grid-cols-4 gap-1">
+          <label className="mb-1.5 block text-xs font-bold uppercase">Time Window</label>
+          <div className="grid grid-cols-4 gap-1.5">
             {TIME_RANGES.map((r) => (
               <button
                 key={r}
+                type="button"
                 onClick={() => setTimeRange(r)}
-                className={`rounded-lg border px-2 py-2 text-xs font-medium transition ${
-                  timeRange === r
-                    ? "border-sky-500 bg-sky-500/20 text-sky-300"
-                    : "border-[#283349] bg-[#0d111a] text-slate-400 hover:text-slate-200"
+                className={`nb-btn px-2 py-2 text-xs uppercase ${
+                  timeRange === r ? "nb-btn-yellow" : "nb-btn-white"
                 }`}
               >
                 {r}
@@ -152,13 +151,13 @@ export function UtilizationPage() {
 
       {!resourceId.trim() ? (
         <EmptyStateCard
-          title="No resource selected"
-          description="Select a discovered resource above (or enter an ID) to inspect historical CloudWatch metrics."
+          title="NO RESOURCE SELECTED"
+          description="Select a discovered resource above (or connect your AWS account / try Demo Mode) to inspect CloudWatch metrics."
         />
       ) : loading && !metrics ? (
-        <LoadingState label={`Fetching CloudWatch metrics for ${resourceId}...`} />
+        <LoadingState label={`FETCHING CLOUDWATCH METRICS FOR ${resourceId}...`} />
       ) : metrics ? (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <StatusBanner
             status={metrics.status}
             message={metrics.message}
@@ -167,19 +166,19 @@ export function UtilizationPage() {
           />
 
           {metrics.limitations.map((lim, i) => (
-            <div key={i} className="flex items-start gap-2 rounded-lg border border-[#232c3f] bg-[#111622] px-4 py-2.5 text-xs text-slate-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+            <div key={i} className="nb-subcard flex items-start gap-2.5 px-4 py-3 text-xs font-bold">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{lim}</span>
             </div>
           ))}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {metrics.series.map((s) => (
-              <div key={s.metric_name} className="cp-card p-5">
-                <div className="mb-3 flex items-center justify-between">
+              <div key={s.metric_name} className="nb-card-lg min-w-0 overflow-hidden p-5">
+                <div className="mb-3 flex items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-100">{s.label}</h3>
-                    <div className="font-mono text-[11px] text-slate-500">
+                    <h3 className="font-display text-base font-extrabold uppercase">{s.label}</h3>
+                    <div className="font-mono text-[11px] text-[#000000]/70">
                       {s.metric_name} &middot; {s.stat} ({s.unit})
                     </div>
                   </div>
@@ -188,33 +187,46 @@ export function UtilizationPage() {
 
                 {s.available && s.datapoints.length > 0 ? (
                   <>
-                    <div className="mb-3 flex gap-4 font-mono text-xs text-slate-300">
-                      <span>Latest: {s.latest_value}</span>
-                      <span>Avg: {s.average_value}</span>
-                      <span>Max: {s.max_value}</span>
+                    <div className="mb-3 flex flex-wrap gap-2 font-mono text-xs font-bold">
+                      <span className="nb-badge bg-[#f4f4f5]">LATEST: {s.latest_value}</span>
+                      <span className="nb-badge bg-[#b7c6c2]">AVG: {s.average_value}</span>
+                      <span className="nb-badge bg-[#ffe17c]">MAX: {s.max_value}</span>
                     </div>
                     <div className="h-52">
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={s.datapoints}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1f293d" />
+                          <CartesianGrid strokeDasharray="4 4" stroke="#000000" strokeOpacity={0.2} />
                           <XAxis
                             dataKey="timestamp"
-                            stroke="#64748b"
+                            stroke="#000000"
                             fontSize={10}
+                            fontWeight={700}
                             tickFormatter={(v) => new Date(v).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                           />
-                          <YAxis stroke="#64748b" fontSize={11} />
+                          <YAxis stroke="#000000" fontSize={11} fontWeight={700} />
                           <Tooltip
-                            contentStyle={{ backgroundColor: "#111622", borderColor: "#263147", borderRadius: 8 }}
+                            contentStyle={{
+                              backgroundColor: "#ffffff",
+                              border: "2px solid #000000",
+                              borderRadius: "12px",
+                              boxShadow: "4px 4px 0px 0px #000000",
+                            }}
                             labelFormatter={(v) => new Date(v).toLocaleString()}
                           />
-                          <Area type="monotone" dataKey="value" stroke="#38bdf8" fill="#38bdf8" fillOpacity={0.15} strokeWidth={2} />
+                          <Area
+                            type="monotone"
+                            dataKey="value"
+                            stroke="#000000"
+                            fill="#ffe17c"
+                            fillOpacity={0.8}
+                            strokeWidth={2.5}
+                          />
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
                   </>
                 ) : (
-                  <div className="rounded-lg border border-dashed border-[#29344b] bg-[#0d111a] p-6 text-center text-xs text-slate-400">
+                  <div className="nb-subcard p-6 text-center text-xs font-bold">
                     {s.note || "Metric datapoints unavailable for this window."}
                   </div>
                 )}

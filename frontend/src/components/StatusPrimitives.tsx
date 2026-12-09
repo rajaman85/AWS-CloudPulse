@@ -4,13 +4,35 @@ import { AlertTriangle, CheckCircle2, CloudOff, FlaskConical, Info, Link2, Refre
 import type { DataOrigin, DataStatus } from "../types/api";
 import { useAppSession } from "../lib/demoContext";
 
+export function CloudPulseLogoIcon({ size = 40 }: { size?: number }) {
+  return (
+    <div
+      style={{ width: size, height: size }}
+      className="flex shrink-0 items-center justify-center rounded-xl border-2 border-[#000000] bg-[#000000] text-[#ffe17c]"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="h-6 w-6"
+      >
+        <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+        <path d="M8 14h2l1.5-3 2 5 1.5-2h2" />
+      </svg>
+    </div>
+  );
+}
+
 export function formatUsd(val?: number | null, decimals = 2): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return "Unavailable";
+  if (val === null || val === undefined || Number.isNaN(val)) return "UNAVAILABLE";
   return `$${val.toFixed(decimals)}`;
 }
 
 export function formatBytes(bytes?: number | null): string {
-  if (bytes === null || bytes === undefined) return "Unavailable";
+  if (bytes === null || bytes === undefined) return "UNAVAILABLE";
   if (bytes === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
@@ -32,24 +54,24 @@ export function OriginBadge({
   label?: string;
 }) {
   const styles: Record<string, string> = {
-    aws_live: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-    aws_cached: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-    demo: "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-300",
-    estimated: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-    simulated: "border-violet-500/30 bg-violet-500/10 text-violet-300",
-    unavailable: "border-slate-600/50 bg-slate-800/60 text-slate-400",
+    aws_live: "bg-[#b7c6c2]",
+    aws_cached: "bg-[#ffffff]",
+    demo: "bg-[#ffe17c]",
+    estimated: "bg-[#ffe17c]",
+    simulated: "bg-[#b7c6c2]",
+    unavailable: "bg-[#f4f4f5]",
   };
   const defaults: Record<string, string> = {
-    aws_live: "AWS Live",
-    aws_cached: "AWS Cached",
+    aws_live: "AWS LIVE",
+    aws_cached: "AWS CACHED",
     demo: "DEMO DATA",
-    estimated: "Estimated",
-    simulated: "Simulated",
-    unavailable: "Unavailable",
+    estimated: "ESTIMATED",
+    simulated: "SIMULATED",
+    unavailable: "UNAVAILABLE",
   };
   const key = origin || "unavailable";
   return (
-    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${styles[key] || styles.unavailable}`}>
+    <span className={`nb-badge ${styles[key] || styles.unavailable}`}>
       {label || defaults[key] || key}
     </span>
   );
@@ -57,16 +79,16 @@ export function OriginBadge({
 
 export function ResourceStateBadge({ state }: { state: string }) {
   const norm = state.toLowerCase();
-  let cls = "border-slate-600/50 bg-slate-800 text-slate-300";
-  if (["running", "available", "in-use", "active", "enabled", "connected"].includes(norm)) {
-    cls = "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
-  } else if (["stopped", "disabled", "inactive", "pending", "disconnected"].includes(norm)) {
-    cls = "border-amber-500/30 bg-amber-500/10 text-amber-300";
-  } else if (["terminated", "error", "failed", "deleting"].includes(norm)) {
-    cls = "border-rose-500/30 bg-rose-500/10 text-rose-300";
-  }
+  const bg = ["running", "available", "in-use", "active", "enabled", "connected"].includes(norm)
+    ? "bg-[#b7c6c2] text-[#000000]"
+    : ["stopped", "disabled", "inactive", "pending", "disconnected"].includes(norm)
+    ? "bg-[#ffe17c] text-[#000000]"
+    : "bg-[#171e19] text-[#ffe17c]";
+
   return (
-    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs ${cls}`}>
+    <span
+      className={`inline-flex items-center rounded-xl border-2 border-[#000000] px-2.5 py-0.5 font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_0px_#000000] ${bg}`}
+    >
       {state}
     </span>
   );
@@ -87,9 +109,9 @@ export function StatusBanner({
 
   if (dataOrigin === "demo") {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fuchsia-500/30 bg-fuchsia-950/20 px-4 py-2.5 text-xs text-fuchsia-200">
+      <div className="nb-card flex flex-wrap items-center justify-between gap-3 bg-[#ffe17c] px-4 py-3 text-xs font-bold text-[#000000]">
         <div className="flex items-center gap-2">
-          <FlaskConical className="h-4 w-4 shrink-0 text-fuchsia-400" />
+          <FlaskConical className="h-4 w-4 shrink-0" />
           <span>{message}</span>
         </div>
         <OriginBadge origin="demo" />
@@ -98,9 +120,9 @@ export function StatusBanner({
   }
   if (status === "ok") {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/20 bg-emerald-950/20 px-4 py-2.5 text-xs text-emerald-200">
+      <div className="nb-card flex flex-wrap items-center justify-between gap-3 bg-[#ffffff] px-4 py-3 text-xs font-bold text-[#000000]">
         <div className="flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{message}</span>
         </div>
         {dataOrigin && <OriginBadge origin={dataOrigin} />}
@@ -109,9 +131,9 @@ export function StatusBanner({
   }
   if (status === "empty") {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/20 bg-sky-950/20 px-4 py-3 text-sm text-sky-200">
+      <div className="nb-card flex flex-wrap items-center justify-between gap-3 bg-[#f4f4f5] px-4 py-3 text-sm font-bold text-[#000000]">
         <div className="flex items-center gap-2.5">
-          <Info className="h-4 w-4 shrink-0 text-sky-400" />
+          <Info className="h-4 w-4 shrink-0" />
           <span>{message}</span>
         </div>
         {dataOrigin && <OriginBadge origin={dataOrigin} />}
@@ -121,26 +143,26 @@ export function StatusBanner({
   if (status === "unavailable") {
     const needsConn = errorCode === "AwsConnectionRequired" || errorCode === "AwsConnectionDisconnected";
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-950/25 px-4 py-3 text-sm text-amber-200">
-        <div className="flex items-start gap-2.5">
-          <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+      <div className="nb-card-lg flex flex-wrap items-center justify-between gap-4 bg-[#ffe17c] px-5 py-4 text-sm text-[#000000]">
+        <div className="flex items-start gap-3">
+          <CloudOff className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
-            <div className="font-medium">
-              {needsConn ? "AWS Account Not Connected" : `AWS Data Unavailable${errorCode ? ` (${errorCode})` : ""}`}
+            <div className="font-display text-sm font-extrabold uppercase tracking-tight">
+              {needsConn ? "AWS ACCOUNT NOT CONNECTED" : `AWS DATA UNAVAILABLE${errorCode ? ` (${errorCode})` : ""}`}
             </div>
-            <p className="mt-0.5 text-xs text-amber-200/80">{message}</p>
+            <p className="mt-0.5 text-xs font-medium">{message}</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {needsConn && (
             <>
-              <Link to="/connect-aws" className="cp-btn-primary px-3 py-1.5 text-xs">
+              <Link to="/connect-aws" className="nb-btn nb-btn-primary text-xs">
                 <Link2 className="h-3.5 w-3.5" />
-                Connect AWS Account
+                CONNECT AWS ACCOUNT &rarr;
               </Link>
-              <button onClick={() => setDemoMode(true)} className="cp-btn-secondary px-3 py-1.5 text-xs">
-                <FlaskConical className="h-3.5 w-3.5 text-fuchsia-300" />
-                Try Demo Mode
+              <button onClick={() => setDemoMode(true)} className="nb-btn nb-btn-white text-xs">
+                <FlaskConical className="h-3.5 w-3.5" />
+                TRY DEMO MODE
               </button>
             </>
           )}
@@ -150,11 +172,11 @@ export function StatusBanner({
     );
   }
   return (
-    <div className="flex items-start gap-2.5 rounded-lg border border-rose-500/30 bg-rose-950/25 px-4 py-3 text-sm text-rose-200">
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+    <div className="nb-card flex items-start gap-3 bg-[#171e19] px-4 py-3.5 text-sm text-[#ffe17c]">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <div>
-        <div className="font-medium">Error{errorCode ? ` (${errorCode})` : ""}</div>
-        <p className="mt-0.5 text-xs text-rose-200/80">{message}</p>
+        <div className="font-display font-extrabold uppercase">ERROR{errorCode ? ` (${errorCode})` : ""}</div>
+        <p className="mt-0.5 text-xs text-[#ffffff]">{message}</p>
       </div>
     </div>
   );
@@ -176,15 +198,17 @@ export function PageHeader({
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-100 sm:text-2xl">{title}</h1>
-        <p className="mt-1 text-sm text-slate-400">{subtitle}</p>
+        <h1 className="font-display text-2xl font-extrabold uppercase tracking-tighter text-[#000000] sm:text-3xl">
+          {title}
+        </h1>
+        <p className="mt-1 text-sm font-medium text-[#000000]/75">{subtitle}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
         {actions}
         {onRefresh && (
-          <button onClick={onRefresh} disabled={refreshing} className="cp-btn-secondary">
+          <button onClick={onRefresh} disabled={refreshing} className="nb-btn nb-btn-yellow text-xs uppercase">
             <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-            {refreshing ? "Refreshing..." : "Refresh AWS"}
+            {refreshing ? "REFRESHING..." : "REFRESH AWS"}
           </button>
         )}
       </div>
@@ -192,21 +216,25 @@ export function PageHeader({
   );
 }
 
-export function LoadingState({ label = "Querying CloudPulse API..." }: { label?: string }) {
+export function LoadingState({ label = "PULSING CLOUDPULSE API..." }: { label?: string }) {
   return (
-    <div className="cp-card flex min-h-[220px] flex-col items-center justify-center gap-3 p-8 text-slate-400">
-      <RefreshCw className="h-6 w-6 animate-spin text-sky-400" />
-      <span className="text-sm">{label}</span>
+    <div className="nb-card flex min-h-[220px] flex-col items-center justify-center gap-3 p-8 text-[#000000]">
+      <div className="flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#000000] bg-[#ffe17c] shadow-[4px_4px_0px_0px_#000000]">
+        <RefreshCw className="h-6 w-6 animate-spin" />
+      </div>
+      <span className="font-display text-sm font-extrabold uppercase tracking-tight">{label}</span>
     </div>
   );
 }
 
 export function EmptyStateCard({ title, description }: { title: string; description: string }) {
   return (
-    <div className="cp-card flex flex-col items-center justify-center p-10 text-center">
-      <Info className="mb-3 h-8 w-8 text-slate-500" />
-      <h3 className="text-base font-medium text-slate-200">{title}</h3>
-      <p className="mt-1 max-w-md text-sm text-slate-400">{description}</p>
+    <div className="nb-card flex flex-col items-center justify-center p-10 text-center">
+      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border-2 border-[#000000] bg-[#b7c6c2] shadow-[4px_4px_0px_0px_#000000]">
+        <Info className="h-6 w-6 text-[#000000]" />
+      </div>
+      <h3 className="font-display text-base font-extrabold uppercase text-[#000000]">{title}</h3>
+      <p className="mt-1 max-w-md text-sm font-medium text-[#000000]/75">{description}</p>
     </div>
   );
 }

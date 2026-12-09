@@ -41,36 +41,40 @@ export function SimulatorPage() {
     }
   };
 
+  const annualSavings = result ? result.monthly_difference_usd * 12 : null;
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="What-If Cost Simulator"
-        subtitle="Model configuration changes before applying them. Simulated estimates are separate from actual AWS billing."
+        title="SAVINGS SIMULATOR"
+        subtitle="Simulate EC2 rightsizing, EBS storage migration, RDS downsizing, S3 tiering, and Lambda memory tuning."
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-        <form onSubmit={handleCalculate} className="cp-card space-y-4 p-5 lg:col-span-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {/* Split Interactive Screen */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left Panel: Controls & Custom Neo-Brutalist Sliders */}
+        <form onSubmit={handleCalculate} className="nb-card-lg space-y-5 p-6 lg:col-span-7">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs text-slate-400">AWS Service</label>
+              <label className="mb-1.5 block text-xs font-bold uppercase">AWS Service</label>
               <select
                 value={form.service}
                 onChange={(e) => setForm({ ...form, service: e.target.value as SimulationRequest["service"] })}
-                className="cp-input"
+                className="nb-input text-xs font-bold uppercase"
               >
-                <option value="ec2">EC2 + EBS</option>
+                <option value="ec2">EC2 Rightsizing + EBS</option>
                 <option value="ebs">EBS Storage</option>
                 <option value="rds">RDS Database</option>
-                <option value="s3">S3 Storage</option>
+                <option value="s3">S3 Tiering</option>
                 <option value="lambda">AWS Lambda</option>
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Region</label>
+              <label className="mb-1.5 block text-xs font-bold uppercase">Region</label>
               <select
                 value={form.region}
                 onChange={(e) => setForm({ ...form, region: e.target.value })}
-                className="cp-input"
+                className="nb-input font-mono text-xs"
               >
                 {(catalog?.regions || ["ap-south-1"]).map((r) => (
                   <option key={r} value={r}>
@@ -81,216 +85,227 @@ export function SimulatorPage() {
             </div>
           </div>
 
-          {form.service === "ec2" || form.service === "rds" ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {(form.service === "ec2" || form.service === "rds") && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Current Instance Type</label>
+                <label className="mb-1.5 block text-xs font-bold uppercase">Current Instance Type</label>
                 <select
                   value={form.current_instance_type}
                   onChange={(e) => setForm({ ...form, current_instance_type: e.target.value })}
-                  className="cp-input font-mono"
+                  className="nb-input font-mono text-xs"
                 >
-                  {((form.service === "ec2" ? catalog?.ec2_instance_types : catalog?.rds_instance_classes) || ["t3.small", "t3.micro"]).map(
-                    (t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    )
-                  )}
+                  {((form.service === "ec2" ? catalog?.ec2_instance_types : catalog?.rds_instance_classes) || [
+                    "t3.small",
+                    "t3.micro",
+                  ]).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Proposed Instance Type</label>
+                <label className="mb-1.5 block text-xs font-bold uppercase">Proposed Instance Type</label>
                 <select
                   value={form.proposed_instance_type}
                   onChange={(e) => setForm({ ...form, proposed_instance_type: e.target.value })}
-                  className="cp-input font-mono"
+                  className="nb-input font-mono text-xs"
                 >
-                  {((form.service === "ec2" ? catalog?.ec2_instance_types : catalog?.rds_instance_classes) || ["t3.micro", "t3.small"]).map(
-                    (t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    )
-                  )}
+                  {((form.service === "ec2" ? catalog?.ec2_instance_types : catalog?.rds_instance_classes) || [
+                    "t3.micro",
+                    "t3.small",
+                  ]).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
-          ) : null}
+          )}
 
           {form.service !== "lambda" ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Current Count</label>
+            <div className="space-y-4">
+              <div className="nb-subcard space-y-3 p-4">
+                <div className="flex items-center justify-between text-xs font-bold uppercase">
+                  <span>Current Monthly Runtime Hours</span>
+                  <span className="font-mono">{form.current_hours_per_month} HRS</span>
+                </div>
                 <input
-                  type="number"
-                  min={0}
-                  value={form.current_count}
-                  onChange={(e) => setForm({ ...form, current_count: Number(e.target.value) })}
-                  className="cp-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Proposed Count</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.proposed_count}
-                  onChange={(e) => setForm({ ...form, proposed_count: Number(e.target.value) })}
-                  className="cp-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Current Hours/Mo</label>
-                <input
-                  type="number"
+                  type="range"
                   min={0}
                   max={744}
+                  step={10}
                   value={form.current_hours_per_month}
                   onChange={(e) => setForm({ ...form, current_hours_per_month: Number(e.target.value) })}
-                  className="cp-input"
+                  className="nb-slider"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Proposed Hours/Mo</label>
+
+                <div className="flex items-center justify-between text-xs font-bold uppercase">
+                  <span>Proposed Monthly Runtime Hours</span>
+                  <span className="font-mono">{form.proposed_hours_per_month} HRS</span>
+                </div>
                 <input
-                  type="number"
+                  type="range"
                   min={0}
                   max={744}
+                  step={10}
                   value={form.proposed_hours_per_month}
                   onChange={(e) => setForm({ ...form, proposed_hours_per_month: Number(e.target.value) })}
-                  className="cp-input"
+                  className="nb-slider"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold uppercase">Current Count</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={form.current_count}
+                    onChange={(e) => setForm({ ...form, current_count: Number(e.target.value) })}
+                    className="nb-input font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold uppercase">Proposed Count</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={form.proposed_count}
+                    onChange={(e) => setForm({ ...form, proposed_count: Number(e.target.value) })}
+                    className="nb-input font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="nb-subcard space-y-3 p-4">
+                <div className="flex items-center justify-between text-xs font-bold uppercase">
+                  <span>Proposed Storage Allocation</span>
+                  <span className="font-mono">{form.proposed_storage_gb} GB</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={500}
+                  step={5}
+                  value={form.proposed_storage_gb}
+                  onChange={(e) => setForm({ ...form, proposed_storage_gb: Number(e.target.value) })}
+                  className="nb-slider"
                 />
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Monthly Requests</label>
+                <label className="mb-1.5 block text-xs font-bold uppercase">Monthly Requests</label>
                 <input
                   type="number"
                   min={0}
                   value={form.monthly_requests}
                   onChange={(e) => setForm({ ...form, monthly_requests: Number(e.target.value) })}
-                  className="cp-input"
+                  className="nb-input font-mono"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Avg Duration (ms)</label>
+                <label className="mb-1.5 block text-xs font-bold uppercase">Avg Duration (ms)</label>
                 <input
                   type="number"
                   min={1}
                   value={form.avg_duration_ms}
                   onChange={(e) => setForm({ ...form, avg_duration_ms: Number(e.target.value) })}
-                  className="cp-input"
+                  className="nb-input font-mono"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Current Memory (MB)</label>
+                <label className="mb-1.5 block text-xs font-bold uppercase">Current Memory (MB)</label>
                 <input
                   type="number"
                   min={128}
                   step={64}
                   value={form.current_memory_mb}
                   onChange={(e) => setForm({ ...form, current_memory_mb: Number(e.target.value) })}
-                  className="cp-input"
+                  className="nb-input font-mono"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-400">Proposed Memory (MB)</label>
+                <label className="mb-1.5 block text-xs font-bold uppercase">Proposed Memory (MB)</label>
                 <input
                   type="number"
                   min={128}
                   step={64}
                   value={form.proposed_memory_mb}
                   onChange={(e) => setForm({ ...form, proposed_memory_mb: Number(e.target.value) })}
-                  className="cp-input"
+                  className="nb-input font-mono"
                 />
               </div>
             </div>
           )}
 
-          {form.service !== "lambda" && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Current Storage (GB)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.current_storage_gb}
-                  onChange={(e) => setForm({ ...form, current_storage_gb: Number(e.target.value) })}
-                  className="cp-input"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Proposed Storage (GB)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.proposed_storage_gb}
-                  onChange={(e) => setForm({ ...form, proposed_storage_gb: Number(e.target.value) })}
-                  className="cp-input"
-                />
-              </div>
-            </div>
-          )}
-
-          <button type="submit" disabled={loading} className="cp-btn-primary w-full">
+          <button type="submit" disabled={loading} className="nb-btn nb-btn-primary w-full uppercase">
             <Calculator className="h-4 w-4" />
-            {loading ? "Calculating..." : "Run Cost Simulation"}
+            {loading ? "SIMULATING..." : "RUN COST SIMULATION →"}
           </button>
         </form>
 
-        <div className="cp-card space-y-4 p-5 lg:col-span-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-100">Simulation Result</h2>
-            <OriginBadge
-              origin="simulated"
-              label={result?.pricing_source === "aws_pricing_api" ? "AWS Price API" : "Simulated Approx."}
-            />
-          </div>
-
-          {result ? (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-lg bg-[#0d111a] p-3">
-                  <div className="text-[11px] text-slate-400">Current Est. / Mo</div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-slate-100">
-                    {formatUsd(result.current_estimated_monthly_usd)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-[#0d111a] p-3">
-                  <div className="text-[11px] text-slate-400">Proposed Est. / Mo</div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-sky-300">
-                    {formatUsd(result.proposed_estimated_monthly_usd)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-emerald-500/20 bg-emerald-950/20 p-4">
-                <div className="text-xs text-emerald-200">Estimated Monthly Savings</div>
-                <div className="mt-1 flex items-baseline gap-2 font-mono">
-                  <span className="text-2xl font-bold text-emerald-400">
-                    {formatUsd(result.monthly_difference_usd)}
-                  </span>
-                  <span className="text-sm text-emerald-300">({result.estimated_savings_pct}%)</span>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1.5 text-xs font-medium text-slate-300">Assumptions &amp; Scope</div>
-                <ul className="list-disc space-y-1 pl-4 text-xs text-slate-400">
-                  {result.assumptions.map((a, i) => (
-                    <li key={i}>{a}</li>
-                  ))}
-                </ul>
-              </div>
+        {/* Right Panel: Deep Charcoal #171e19 Projected Annual Savings */}
+        <div className="nb-card-lg flex flex-col justify-between bg-[#171e19] p-6 text-[#ffffff] lg:col-span-5">
+          <div className="space-y-5">
+            <div className="flex items-center justify-between border-b-2 border-[#000000] pb-3">
+              <h2 className="font-display text-lg font-extrabold uppercase text-[#ffe17c]">
+                PROJECTED SAVINGS
+              </h2>
+              <OriginBadge
+                origin="simulated"
+                label={result?.pricing_source === "aws_pricing_api" ? "AWS PRICE API" : "SIMULATED EST."}
+              />
             </div>
-          ) : (
-            <p className="text-sm text-slate-400">
-              Configure a scenario on the left and click <span className="text-slate-200">Run Cost Simulation</span> to compare monthly estimates.
-            </p>
-          )}
+
+            {result ? (
+              <div className="space-y-5">
+                <div>
+                  <div className="text-xs font-bold uppercase text-[#b7c6c2]">PROJECTED ANNUAL SAVINGS</div>
+                  <div className="mt-1 font-display text-5xl font-extrabold tracking-tighter text-[#ffe17c]">
+                    {formatUsd(annualSavings)}
+                  </div>
+                  <div className="mt-2">
+                    <span className="nb-badge bg-[#ffe17c]">
+                      {formatUsd(result.monthly_difference_usd)}/MO ({result.estimated_savings_pct}%)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border-2 border-[#000000] bg-[#ffffff] p-3.5 text-[#000000]">
+                    <div className="text-[11px] font-bold uppercase">CURRENT / MO</div>
+                    <div className="mt-1 font-mono text-xl font-bold">
+                      {formatUsd(result.current_estimated_monthly_usd)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border-2 border-[#000000] bg-[#b7c6c2] p-3.5 text-[#000000]">
+                    <div className="text-[11px] font-bold uppercase">PROPOSED / MO</div>
+                    <div className="mt-1 font-mono text-xl font-bold">
+                      {formatUsd(result.proposed_estimated_monthly_usd)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border-2 border-[#000000] bg-[#000000] p-4 text-xs text-[#b7c6c2]">
+                  <div className="mb-1.5 font-bold uppercase text-[#ffe17c]">Assumptions &amp; Scope</div>
+                  <ul className="list-disc space-y-1 pl-4">
+                    {result.assumptions.map((a, i) => (
+                      <li key={i}>{a}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border-2 border-[#000000] bg-[#000000] p-6 text-sm text-[#b7c6c2]">
+                Adjust the configuration sliders on the left and click{" "}
+                <strong className="text-[#ffe17c]">RUN COST SIMULATION</strong> to calculate monthly and annual savings.
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
