@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #0b0e14;
+    color: #e2e8f0;
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0b0e14;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #232c3f;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #334155;
+  }
+}
+
+.cp-card {
+  @apply rounded-xl border border-[#232c3f] bg-gradient-to-b from-[#151b28] to-[#111622] shadow-lg shadow-black/25;
+}
+
+.cp-input {
+  @apply w-full rounded-lg border border-[#283349] bg-[#0d111a] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500;
+}
+
+.cp-btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.cp-btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg border border-[#2a354d] bg-[#171f30] px-3.5 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:bg-[#1d273b] disabled:cursor-not-allowed disabled:opacity-50;
+}

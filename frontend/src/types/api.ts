@@ -1,0 +1,299 @@
+export type DataStatus = "ok" | "empty" | "unavailable" | "error";
+export type DataOrigin = "aws_live" | "aws_cached" | "unavailable";
+
+export interface ResourceEnvelope<T> {
+  status: DataStatus;
+  data_origin: DataOrigin;
+  region: string;
+  retrieved_at?: string | null;
+  message: string;
+  error_code?: string | null;
+  count: number;
+  items: T[];
+}
+
+export interface Ec2Instance {
+  instance_id: string;
+  name: string;
+  instance_type: string;
+  state: string;
+  availability_zone: string;
+  region: string;
+  launch_time?: string | null;
+  public_ip?: string | null;
+  private_ip?: string | null;
+  cpu_utilization_avg?: number | null;
+  cpu_note?: string | null;
+}
+
+export interface S3Bucket {
+  bucket_name: string;
+  region: string;
+  creation_date?: string | null;
+  storage_bytes?: number | null;
+  object_count?: number | null;
+  storage_note: string;
+  versioning_status?: string | null;
+  encryption_enabled?: boolean | null;
+  public_access_blocked?: boolean | null;
+}
+
+export interface EbsVolume {
+  volume_id: string;
+  volume_type: string;
+  size_gb: number;
+  state: string;
+  availability_zone: string;
+  region: string;
+  encrypted: boolean;
+  attached_instance_id?: string | null;
+  attachment_state?: string | null;
+  snapshot_count: number;
+  latest_snapshot_id?: string | null;
+}
+
+export interface RdsInstance {
+  db_identifier: string;
+  engine: string;
+  engine_version?: string | null;
+  instance_class: string;
+  status: string;
+  allocated_storage_gb?: number | null;
+  storage_type?: string | null;
+  multi_az: boolean;
+  region: string;
+}
+
+export interface LambdaFunction {
+  function_name: string;
+  runtime?: string | null;
+  memory_mb?: number | null;
+  timeout_seconds?: number | null;
+  last_modified?: string | null;
+  code_size_bytes?: number | null;
+  region: string;
+}
+
+export interface AccountConnectionStatus {
+  connected: boolean;
+  credential_source: string;
+  region: string;
+  account_id_masked?: string | null;
+  caller_arn_type?: string | null;
+  message: string;
+  error_code?: string | null;
+  checked_at: string;
+}
+
+export interface AppSettings {
+  aws_region: string;
+  aws_profile: string;
+  monthly_budget_usd: number;
+  cost_explorer_cache_ttl_seconds: number;
+  discovery_cache_ttl_seconds: number;
+  cloudwatch_cache_ttl_seconds: number;
+}
+
+export interface CostTrendPoint {
+  period_start: string;
+  period_end: string;
+  amount: number;
+  currency: string;
+  cost_type: string;
+}
+
+export interface ServiceCostBreakdown {
+  service: string;
+  amount: number;
+  currency: string;
+  percentage: number;
+  cost_type: string;
+}
+
+export interface RegionCostBreakdown {
+  region: string;
+  amount: number;
+  currency: string;
+  percentage: number;
+  cost_type: string;
+}
+
+export interface CostAnalysisResponse {
+  status: DataStatus;
+  data_origin: DataOrigin;
+  granularity: string;
+  start_date: string;
+  end_date: string;
+  currency: string;
+  cost_type_label: string;
+  current_month_spend?: number | null;
+  previous_month_spend?: number | null;
+  month_over_month_delta?: number | null;
+  month_over_month_pct?: number | null;
+  total_period_spend?: number | null;
+  retrieved_at?: string | null;
+  message: string;
+  error_code?: string | null;
+  cache_note?: string | null;
+  trends: CostTrendPoint[];
+  by_service: ServiceCostBreakdown[];
+  by_region: RegionCostBreakdown[];
+}
+
+export interface MetricPoint {
+  timestamp: string;
+  value?: number | null;
+}
+
+export interface MetricSeries {
+  metric_name: string;
+  label: string;
+  unit: string;
+  stat: string;
+  available: boolean;
+  note?: string | null;
+  latest_value?: number | null;
+  average_value?: number | null;
+  max_value?: number | null;
+  datapoints: MetricPoint[];
+}
+
+export interface ResourceMetricsResponse {
+  status: DataStatus;
+  data_origin: DataOrigin;
+  resource_type: string;
+  resource_id: string;
+  region: string;
+  time_range: string;
+  retrieved_at?: string | null;
+  message: string;
+  error_code?: string | null;
+  limitations: string[];
+  series: MetricSeries[];
+}
+
+export interface Recommendation {
+  rec_key: string;
+  resource_id: string;
+  resource_type: string;
+  reason: string;
+  supporting_metrics: Record<string, unknown>;
+  observation_period: string;
+  current_configuration: string;
+  suggested_action: string;
+  estimated_monthly_savings_usd?: number | null;
+  savings_note: string;
+  confidence_level: string;
+  risk_level: string;
+  console_action_hint: string;
+}
+
+export interface RecommendationsResponse {
+  status: DataStatus;
+  data_origin: DataOrigin;
+  region: string;
+  retrieved_at?: string | null;
+  message: string;
+  error_code?: string | null;
+  total_estimated_monthly_savings_usd?: number | null;
+  count: number;
+  items: Recommendation[];
+}
+
+export interface SimulationRequest {
+  service: "ec2" | "ebs" | "s3" | "rds" | "lambda";
+  region: string;
+  current_instance_type?: string;
+  current_storage_gb: number;
+  current_storage_type?: string;
+  current_count: number;
+  current_hours_per_month: number;
+  proposed_instance_type?: string;
+  proposed_storage_gb: number;
+  proposed_storage_type?: string;
+  proposed_count: number;
+  proposed_hours_per_month: number;
+  monthly_requests: number;
+  avg_duration_ms: number;
+  current_memory_mb: number;
+  proposed_memory_mb: number;
+}
+
+export interface SimulationResponse {
+  service: string;
+  region: string;
+  currency: string;
+  cost_label: string;
+  pricing_source: "aws_pricing_api" | "approximated_reference";
+  current_estimated_monthly_usd: number;
+  proposed_estimated_monthly_usd: number;
+  monthly_difference_usd: number;
+  estimated_savings_pct: number;
+  assumptions: string[];
+  breakdown: Record<string, unknown>;
+}
+
+export interface SimulatorCatalog {
+  regions: string[];
+  ec2_instance_types: string[];
+  ebs_volume_types: string[];
+  rds_instance_classes: string[];
+  s3_storage_classes: string[];
+}
+
+export interface BudgetAlertThreshold {
+  threshold_pct: number;
+  notification_type: string;
+  threshold_usd?: number | null;
+  triggered: boolean;
+}
+
+export interface BudgetItem {
+  budget_name: string;
+  budget_type: string;
+  time_unit: string;
+  limit_amount_usd: number;
+  actual_spend_usd?: number | null;
+  forecasted_spend_usd?: number | null;
+  utilization_pct?: number | null;
+  remaining_usd?: number | null;
+  alerts: BudgetAlertThreshold[];
+}
+
+export interface BudgetsResponse {
+  status: DataStatus;
+  data_origin: DataOrigin;
+  configured_target_budget_usd: number;
+  actual_month_spend_usd?: number | null;
+  retrieved_at?: string | null;
+  message: string;
+  error_code?: string | null;
+  important_notice: string;
+  budgets: BudgetItem[];
+}
+
+export interface OverviewResponse {
+  retrieved_at: string;
+  region: string;
+  connection: AccountConnectionStatus;
+  counts: {
+    total_discovered: number | null;
+    ec2_total: number | null;
+    ec2_running: number | null;
+    s3_buckets: number | null;
+    ebs_volumes: number | null;
+    rds_databases: number | null;
+    lambda_functions: number | null;
+  };
+  service_statuses: Record<string, { status: DataStatus; message: string; error_code?: string | null }>;
+  costs: CostAnalysisResponse;
+  utilization_snapshot: { name: string; cpu_avg: number }[];
+  recommendations: {
+    status: DataStatus;
+    message: string;
+    error_code?: string | null;
+    count: number;
+    total_estimated_monthly_savings_usd?: number | null;
+    recent: Recommendation[];
+  };
+}

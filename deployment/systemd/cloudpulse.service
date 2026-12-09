@@ -1,0 +1,19 @@
+[Unit]
+Description=CloudPulse FastAPI Backend Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/cloudpulse/backend
+EnvironmentFile=/etc/cloudpulse/cloudpulse.env
+ExecStart=/opt/cloudpulse/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/cloudpulse/backend.log
+StandardError=append:/var/log/cloudpulse/backend-error.log
+
+[Install]
+WantedBy=multi-user.target
