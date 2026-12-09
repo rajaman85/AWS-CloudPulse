@@ -1,19 +1,21 @@
-"""AWS CloudWatch historical utilization monitoring service."""
+"""Tenant-isolated AWS CloudWatch historical utilization monitoring service."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import logging
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.db.models import User
 from app.schemas.metrics import MetricPoint, MetricSeries, ResourceMetricsResponse
 from app.services.aws_client import (
+    ConnectionAccessDeniedError,
     classify_aws_error,
-    get_active_region,
-    get_aws_client,
     get_cached_payload,
+    get_customer_context,
     set_cached_payload,
+    utcnow,
     utcnow_iso,
 )
 
@@ -41,7 +43,6 @@ def _query_metric_series(
     period: int,
     unavailable_note: Optional[str] = None,
 ) -> MetricSeries:
-    """Fetch a single CloudWatch metric time series cleanly."""
     try:
         resp = cw_client.get_metric_statistics(
             Namespace=namespace,
@@ -95,42 +96,58 @@ def _query_metric_series(
 
 def get_resource_metrics(
     db: Session,
+    user: User,
     resource_type: str,
     resource_id: str,
     time_range: str = "24h",
     region: Optional[str] = None,
+    connection_id: Optional[int] = None,
     force_refresh: bool = False,
 ) -> ResourceMetricsResponse:
-    """Retrieve historical CloudWatch metrics for EC2, RDS, Lambda, or S3."""
-    target_region = region or get_active_region(db)
+    """Retrieve historical CloudWatch metrics strictly from the authenticated customer's assumed role."""
     normalized_range = time_range if time_range in TIME_RANGE_CONFIG else "24h"
-    cache_key = f"cw:{resource_type}:{resource_id}:{target_region}:{normalized_range}"
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return ResourceMetricsResponse(
+            status=status,
+            data_origin="unavailable",
+            resource_type=resource_type,
+            resource_id=resource_id,
+            region=region or get_settings().aws_region,
+            time_range=normalized_range,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+        )
 
+    suffix = f"cw:{resource_type}:{resource_id}:{ctx.region}:{normalized_range}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return ResourceMetricsResponse(**cached)
 
     delta, period = TIME_RANGE_CONFIG[normalized_range]
-    end = datetime.now(timezone.utc)
+    end = utcnow()
     start = end - delta
     limitations: List[str] = []
     series_list: List[MetricSeries] = []
 
     try:
-        cw = get_aws_client("cloudwatch", region=target_region)
+        cw = ctx.client("cloudwatch")
 
         if resource_type == "ec2":
             dims = [{"Name": "InstanceId", "Value": resource_id}]
-            series_list.append(
-                _query_metric_series(cw, "AWS/EC2", "CPUUtilization", "CPU Utilization", "Percent", "Average", dims, start, end, period)
-            )
-            series_list.append(
-                _query_metric_series(cw, "AWS/EC2", "NetworkIn", "Network In", "Bytes", "Sum", dims, start, end, period)
-            )
-            series_list.append(
-                _query_metric_series(cw, "AWS/EC2", "NetworkOut", "Network Out", "Bytes", "Sum", dims, start, end, period)
+            series_list.extend(
+                [
+                    _query_metric_series(cw, "AWS/EC2", "CPUUtilization", "CPU Utilization", "Percent", "Average", dims, start, end, period),
+                    _query_metric_series(cw, "AWS/EC2", "NetworkIn", "Network In", "Bytes", "Sum", dims, start, end, period),
+                    _query_metric_series(cw, "AWS/EC2", "NetworkOut", "Network Out", "Bytes", "Sum", dims, start, end, period),
+                ]
             )
             disk_read = _query_metric_series(
                 cw, "AWS/EC2", "EBSReadBytes", "EBS Disk Read Bytes", "Bytes", "Sum", dims, start, end, period,
@@ -139,23 +156,24 @@ def get_resource_metrics(
             if not disk_read.available:
                 disk_read = _query_metric_series(
                     cw, "AWS/EC2", "DiskReadBytes", "Instance Store Read Bytes", "Bytes", "Sum", dims, start, end, period,
-                    unavailable_note="Disk I/O metrics unavailable (EBS/Nitro metrics may not report DiskReadBytes; OS filesystem usage requires CloudWatch Agent).",
+                    unavailable_note="Disk I/O metrics unavailable (OS filesystem usage requires CloudWatch Agent).",
                 )
             series_list.append(disk_read)
-            mem_series = _query_metric_series(
-                cw,
-                "CWAgent",
-                "mem_used_percent",
-                "Memory Utilization (CWAgent)",
-                "Percent",
-                "Average",
-                dims,
-                start,
-                end,
-                period,
-                unavailable_note="Memory utilization is unavailable because CloudWatch Agent is not installed/configured on this instance.",
+            series_list.append(
+                _query_metric_series(
+                    cw,
+                    "CWAgent",
+                    "mem_used_percent",
+                    "Memory Utilization (CWAgent)",
+                    "Percent",
+                    "Average",
+                    dims,
+                    start,
+                    end,
+                    period,
+                    unavailable_note="Memory utilization is unavailable because CloudWatch Agent is not installed/configured on this instance.",
+                )
             )
-            series_list.append(mem_series)
             limitations.append(
                 "AWS EC2 hypervisor metrics do not include OS-level RAM or root filesystem percentage by default; CloudWatch Agent is required for memory/disk-used metrics."
             )
@@ -184,53 +202,31 @@ def get_resource_metrics(
             )
 
         elif resource_type == "s3":
-            # S3 daily storage metrics use period=86400 and lookback >= 3 days
             s3_start = min(start, end - timedelta(days=7))
             series_list.extend(
                 [
                     _query_metric_series(
-                        cw,
-                        "AWS/S3",
-                        "BucketSizeBytes",
-                        "Bucket Size (StandardStorage)",
-                        "Bytes",
-                        "Average",
+                        cw, "AWS/S3", "BucketSizeBytes", "Bucket Size (StandardStorage)", "Bytes", "Average",
                         [{"Name": "BucketName", "Value": resource_id}, {"Name": "StorageType", "Value": "StandardStorage"}],
-                        s3_start,
-                        end,
-                        86400,
+                        s3_start, end, 86400,
                         unavailable_note="S3 BucketSizeBytes is emitted once daily by AWS; new or empty buckets may have no datapoints yet.",
                     ),
                     _query_metric_series(
-                        cw,
-                        "AWS/S3",
-                        "NumberOfObjects",
-                        "Object Count (AllStorageTypes)",
-                        "Count",
-                        "Average",
+                        cw, "AWS/S3", "NumberOfObjects", "Object Count (AllStorageTypes)", "Count", "Average",
                         [{"Name": "BucketName", "Value": resource_id}, {"Name": "StorageType", "Value": "AllStorageTypes"}],
-                        s3_start,
-                        end,
-                        86400,
+                        s3_start, end, 86400,
                         unavailable_note="S3 NumberOfObjects is emitted once daily by AWS.",
                     ),
                     _query_metric_series(
-                        cw,
-                        "AWS/S3",
-                        "AllRequests",
-                        "All Requests",
-                        "Count",
-                        "Sum",
+                        cw, "AWS/S3", "AllRequests", "All Requests", "Count", "Sum",
                         [{"Name": "BucketName", "Value": resource_id}, {"Name": "FilterId", "Value": "EntireBucket"}],
-                        start,
-                        end,
-                        max(period, 3600),
-                        unavailable_note="S3 request metrics require enabling CloudWatch Request Metrics on the bucket (extra cost applies).",
+                        start, end, max(period, 3600),
+                        unavailable_note="S3 request metrics require enabling CloudWatch Request Metrics on the bucket.",
                     ),
                 ]
             )
             limitations.append(
-                "S3 BucketSizeBytes and NumberOfObjects are reported once per day (not real-time). Request metrics (AllRequests) are only available if CloudWatch request metrics are explicitly enabled on the bucket."
+                "S3 BucketSizeBytes and NumberOfObjects are reported once per day (not real-time). Request metrics require enabling CloudWatch request metrics on the bucket."
             )
         else:
             return ResourceMetricsResponse(
@@ -238,14 +234,13 @@ def get_resource_metrics(
                 data_origin="unavailable",
                 resource_type=resource_type,
                 resource_id=resource_id,
-                region=target_region,
+                region=ctx.region,
                 time_range=normalized_range,
                 retrieved_at=utcnow_iso(),
                 message=f"Unsupported resource type '{resource_type}' for CloudWatch metrics.",
                 error_code="UnsupportedResourceType",
             )
 
-        # Quick check whether AWS returned at least one valid query (or if IAM/creds blocked all)
         any_available = any(s.available for s in series_list)
         all_auth_failed = all(
             (not s.available and s.note and ("NoCredentialsError" in s.note or "AccessDenied" in s.note or "ExpiredToken" in s.note))
@@ -257,7 +252,7 @@ def get_resource_metrics(
                 data_origin="unavailable",
                 resource_type=resource_type,
                 resource_id=resource_id,
-                region=target_region,
+                region=ctx.region,
                 time_range=normalized_range,
                 retrieved_at=utcnow_iso(),
                 message=series_list[0].note or "CloudWatch metrics unavailable.",
@@ -271,7 +266,7 @@ def get_resource_metrics(
             data_origin="aws_live",
             resource_type=resource_type,
             resource_id=resource_id,
-            region=target_region,
+            region=ctx.region,
             time_range=normalized_range,
             retrieved_at=utcnow_iso(),
             message=(
@@ -282,18 +277,18 @@ def get_resource_metrics(
             limitations=limitations,
             series=series_list,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, get_settings().cloudwatch_cache_ttl_seconds)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, get_settings().cloudwatch_cache_ttl_seconds)
         return ResourceMetricsResponse(**payload)
 
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
-        logger.warning("CloudWatch query failed (%s): %s", code, msg)
+        logger.warning("CloudWatch query failed for user=%s (%s): %s", user.id, code, msg)
         return ResourceMetricsResponse(
             status=status,
             data_origin="unavailable",
             resource_type=resource_type,
             resource_id=resource_id,
-            region=target_region,
+            region=ctx.region,
             time_range=normalized_range,
             retrieved_at=utcnow_iso(),
             message=msg,

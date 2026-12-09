@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Activity } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { RdsInstance, ResourceEnvelope } from "../types/api";
 import {
   EmptyStateCard,
@@ -12,6 +13,7 @@ import {
 } from "../components/StatusPrimitives";
 
 export function RdsPage() {
+  const { isDemoMode } = useAppSession();
   const [env, setEnv] = useState<ResourceEnvelope<RdsInstance> | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -20,7 +22,7 @@ export function RdsPage() {
     if (forceRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      setEnv(await api.rds(forceRefresh));
+      setEnv(await api.rds(forceRefresh, isDemoMode));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -29,7 +31,8 @@ export function RdsPage() {
 
   useEffect(() => {
     load(false);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoMode]);
 
   if (loading && !env) return <LoadingState label="Discovering RDS databases..." />;
   if (!env) return null;

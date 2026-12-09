@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Bell } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { BudgetsResponse } from "../types/api";
 import {
   EmptyStateCard,
@@ -12,6 +13,7 @@ import {
 } from "../components/StatusPrimitives";
 
 export function BudgetsPage() {
+  const { isDemoMode } = useAppSession();
   const [data, setData] = useState<BudgetsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -20,7 +22,7 @@ export function BudgetsPage() {
     if (forceRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      setData(await api.budgets(forceRefresh));
+      setData(await api.budgets(forceRefresh, isDemoMode));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -29,7 +31,8 @@ export function BudgetsPage() {
 
   useEffect(() => {
     load(false);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoMode]);
 
   if (loading && !data) return <LoadingState label="Checking AWS Budgets & current spend..." />;
   if (!data) return null;

@@ -1,11 +1,11 @@
-"""AWS resource discovery and account status schemas."""
+"""AWS resource discovery, cross-account connections, and account status schemas."""
 
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
 DataStatus = Literal["ok", "empty", "unavailable", "error"]
-DataOrigin = Literal["aws_live", "aws_cached", "unavailable"]
+DataOrigin = Literal["aws_live", "aws_cached", "demo", "unavailable"]
 
 
 class Ec2InstanceOut(BaseModel):
@@ -73,6 +73,7 @@ class LambdaFunctionOut(BaseModel):
 class ResourceEnvelope(BaseModel):
     status: DataStatus
     data_origin: DataOrigin
+    is_demo: bool = False
     region: str
     retrieved_at: Optional[str] = None
     message: str
@@ -83,13 +84,53 @@ class ResourceEnvelope(BaseModel):
 
 class AccountConnectionStatus(BaseModel):
     connected: bool
+    connection_id: Optional[int] = None
     credential_source: str
     region: str
     account_id_masked: Optional[str] = None
     caller_arn_type: Optional[str] = None
+    connection_status: Optional[str] = None
+    connected_at: Optional[str] = None
+    last_verified_at: Optional[str] = None
+    last_synced_at: Optional[str] = None
     message: str
     error_code: Optional[str] = None
     checked_at: str
+
+
+class OnboardingStartRequest(BaseModel):
+    aws_account_id: str = Field(..., min_length=12, max_length=12, pattern=r"^\d{12}$")
+    region: str = Field(default="ap-south-1", min_length=4, max_length=32)
+
+
+class OnboardingStartResponse(BaseModel):
+    connection_id: int
+    aws_account_id_masked: str
+    region: str
+    external_id: str
+    platform_role_arn: str
+    recommended_role_name: str
+    cloudformation_quick_create_url: str
+    cloudformation_template_yaml: str
+
+
+class OnboardingVerifyRequest(BaseModel):
+    connection_id: int
+    aws_account_id: str = Field(..., min_length=12, max_length=12, pattern=r"^\d{12}$")
+    role_arn: str = Field(..., min_length=20, max_length=255)
+    region: Optional[str] = Field(default=None, min_length=4, max_length=32)
+
+
+class ConnectionSummaryOut(BaseModel):
+    id: int
+    aws_account_id_masked: str
+    region: str
+    monthly_budget_usd: float
+    connection_status: str
+    last_error: Optional[str] = None
+    connected_at: Optional[str] = None
+    last_verified_at: Optional[str] = None
+    last_synced_at: Optional[str] = None
 
 
 class SettingsOut(BaseModel):

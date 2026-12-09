@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Lightbulb, Terminal } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { RecommendationsResponse } from "../types/api";
 import {
   EmptyStateCard,
@@ -12,6 +13,7 @@ import {
 } from "../components/StatusPrimitives";
 
 export function RecommendationsPage() {
+  const { isDemoMode } = useAppSession();
   const [data, setData] = useState<RecommendationsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -20,7 +22,7 @@ export function RecommendationsPage() {
     if (forceRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      setData(await api.recommendations(forceRefresh));
+      setData(await api.recommendations(forceRefresh, isDemoMode));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -29,7 +31,8 @@ export function RecommendationsPage() {
 
   useEffect(() => {
     load(false);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoMode]);
 
   if (loading && !data) return <LoadingState label="Analyzing 7-day metrics and resource configs..." />;
   if (!data) return null;

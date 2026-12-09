@@ -1,17 +1,4 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
-const TOKEN_KEY = "cloudpulse_jwt_token";
-
-export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function setStoredToken(token: string | null): void {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-  }
-}
 
 export class ApiError extends Error {
   status: number;
@@ -22,18 +9,19 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getStoredToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string> | undefined),
   };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  // HTTP-only session cookies are automatically included via credentials: "include"
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+    credentials: "include",
+  });
+
   if (res.status === 401) {
-    setStoredToken(null);
     throw new ApiError("Session expired or unauthorized. Please sign in.", 401);
   }
   if (!res.ok) {
@@ -50,38 +38,100 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // Auth & Cognito lifecycle
+  register: (email: string, password: string) =>
+    request<{ registered: boolean; email: string; verification_required: boolean; message: string }>(
+      "/auth/register",
+      { method: "POST", body: JSON.stringify({ email, password }) }
+    ),
+  verifyEmail: (email: string, code: string) =>
+    request<{ verified: boolean; message: string }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ email, code }),
+    }),
+  resendCode: (email: string) =>
+    request<{ sent: boolean; message: string }>("/auth/resend-code", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
   login: (username: string, password: string) =>
-    request<{ access_token: string; username: string; role: string }>("/auth/login", {
+    request<import("../types/api").LoginResponse>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
-  me: () => request<{ username: string; role: string }>("/auth/me"),
-  overview: (forceRefresh = false) =>
-    request<import("../types/api").OverviewResponse>(`/overview?force_refresh=${forceRefresh}`),
-  ec2: (forceRefresh = false) =>
+  mfaChallenge: (email: string, session: string, code: string, challenge_name = "SOFTWARE_TOKEN_MFA") =>
+    request<import("../types/api").LoginResponse>("/auth/mfa/challenge", {
+      method: "POST",
+      body: JSON.stringify({ email, session, code, challenge_name }),
+    }),
+  logout: () => request<{ logged_out: boolean }>("/auth/logout", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    request<{ sent: boolean; message: string }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (email: string, code: string, new_password: string) =>
+    request<{ reset: boolean; message: string }>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ email, code, new_password }),
+    }),
+  me: () => request<import("../types/api").UserProfile>("/auth/me"),
+  setupMfa: () => request<{ secret_code: string; otpauth_uri: string }>("/auth/mfa/setup", { method: "POST" }),
+  verifyMfa: (code: string) =>
+    request<{ mfa_enabled: boolean }>("/auth/mfa/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  disableMfa: () => request<{ mfa_enabled: boolean }>("/auth/mfa/disable", { method: "POST" }),
+  deleteAccount: () => request<{ deleted: boolean }>("/auth/account", { method: "DELETE" }),
+
+  // Cross-account AWS connections
+  connections: () => request<import("../types/api").ConnectionSummary[]>("/connections"),
+  startOnboarding: (aws_account_id: string, region: string) =>
+    request<import("../types/api").OnboardingStartResponse>("/connections/onboarding/start", {
+      method: "POST",
+      body: JSON.stringify({ aws_account_id, region }),
+    }),
+  verifyOnboarding: (payload: { connection_id: number; aws_account_id: string; role_arn: string; region?: string }) =>
+    request<import("../types/api").ConnectionSummary>("/connections/onboarding/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  verifyConnection: (connectionId: number) =>
+    request<import("../types/api").ConnectionSummary>(`/connections/${connectionId}/verify`, { method: "POST" }),
+  disconnectConnection: (connectionId: number) =>
+    request<{ disconnected: boolean; connection_id: number; aws_account_id_masked: string; revocation_instructions: string[] }>(
+      `/connections/${connectionId}/disconnect`,
+      { method: "POST" }
+    ),
+
+  // Multi-tenant AWS telemetry & Demo Mode
+  overview: (forceRefresh = false, demo = false) =>
+    request<import("../types/api").OverviewResponse>(`/overview?force_refresh=${forceRefresh}&demo=${demo}`),
+  ec2: (forceRefresh = false, demo = false) =>
     request<import("../types/api").ResourceEnvelope<import("../types/api").Ec2Instance>>(
-      `/resources/ec2?force_refresh=${forceRefresh}`
+      `/resources/ec2?force_refresh=${forceRefresh}&demo=${demo}`
     ),
-  s3: (forceRefresh = false) =>
+  s3: (forceRefresh = false, demo = false) =>
     request<import("../types/api").ResourceEnvelope<import("../types/api").S3Bucket>>(
-      `/resources/s3?force_refresh=${forceRefresh}`
+      `/resources/s3?force_refresh=${forceRefresh}&demo=${demo}`
     ),
-  ebs: (forceRefresh = false) =>
+  ebs: (forceRefresh = false, demo = false) =>
     request<import("../types/api").ResourceEnvelope<import("../types/api").EbsVolume>>(
-      `/resources/ebs?force_refresh=${forceRefresh}`
+      `/resources/ebs?force_refresh=${forceRefresh}&demo=${demo}`
     ),
-  rds: (forceRefresh = false) =>
+  rds: (forceRefresh = false, demo = false) =>
     request<import("../types/api").ResourceEnvelope<import("../types/api").RdsInstance>>(
-      `/resources/rds?force_refresh=${forceRefresh}`
+      `/resources/rds?force_refresh=${forceRefresh}&demo=${demo}`
     ),
-  lambda: (forceRefresh = false) =>
+  lambda: (forceRefresh = false, demo = false) =>
     request<import("../types/api").ResourceEnvelope<import("../types/api").LambdaFunction>>(
-      `/resources/lambda?force_refresh=${forceRefresh}`
+      `/resources/lambda?force_refresh=${forceRefresh}&demo=${demo}`
     ),
   refreshAll: () => request<Record<string, unknown>>("/resources/refresh", { method: "POST" }),
-  metrics: (resourceType: string, resourceId: string, timeRange: string, forceRefresh = false) =>
+  metrics: (resourceType: string, resourceId: string, timeRange: string, forceRefresh = false, demo = false) =>
     request<import("../types/api").ResourceMetricsResponse>(
-      `/metrics/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}?time_range=${timeRange}&force_refresh=${forceRefresh}`
+      `/metrics/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}?time_range=${timeRange}&force_refresh=${forceRefresh}&demo=${demo}`
     ),
   costs: (params: {
     granularity: "MONTHLY" | "DAILY";
@@ -90,6 +140,7 @@ export const api = {
     service?: string;
     region?: string;
     force_refresh?: boolean;
+    demo?: boolean;
   }) => {
     const qs = new URLSearchParams();
     qs.set("granularity", params.granularity);
@@ -98,23 +149,30 @@ export const api = {
     if (params.service) qs.set("service", params.service);
     if (params.region) qs.set("region", params.region);
     if (params.force_refresh) qs.set("force_refresh", "true");
+    if (params.demo) qs.set("demo", "true");
     return request<import("../types/api").CostAnalysisResponse>(`/costs/analysis?${qs.toString()}`);
   },
-  recommendations: (forceRefresh = false) =>
-    request<import("../types/api").RecommendationsResponse>(`/recommendations?force_refresh=${forceRefresh}`),
+  recommendations: (forceRefresh = false, demo = false) =>
+    request<import("../types/api").RecommendationsResponse>(
+      `/recommendations?force_refresh=${forceRefresh}&demo=${demo}`
+    ),
   simulatorCatalog: () => request<import("../types/api").SimulatorCatalog>("/simulator/catalog"),
   simulate: (payload: import("../types/api").SimulationRequest) =>
     request<import("../types/api").SimulationResponse>("/simulator/calculate", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  budgets: (forceRefresh = false) =>
-    request<import("../types/api").BudgetsResponse>(`/budgets?force_refresh=${forceRefresh}`),
-  accountStatus: () => request<import("../types/api").AccountConnectionStatus>("/account/status"),
+  budgets: (forceRefresh = false, demo = false) =>
+    request<import("../types/api").BudgetsResponse>(`/budgets?force_refresh=${forceRefresh}&demo=${demo}`),
+  accountStatus: (demo = false) =>
+    request<import("../types/api").AccountConnectionStatus>(`/account/status?demo=${demo}`),
   getSettings: () => request<import("../types/api").AppSettings>("/account/settings"),
   updateSettings: (payload: { aws_region?: string; monthly_budget_usd?: number }) =>
     request<import("../types/api").AppSettings>("/account/settings", {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+
+  // Admin Ops
+  adminDashboard: () => request<import("../types/api").AdminDashboardResponse>("/admin/dashboard"),
 };

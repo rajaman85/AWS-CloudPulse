@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Activity } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { LambdaFunction, ResourceEnvelope } from "../types/api";
 import {
   EmptyStateCard,
@@ -13,6 +14,7 @@ import {
 } from "../components/StatusPrimitives";
 
 export function LambdaPage() {
+  const { isDemoMode } = useAppSession();
   const [env, setEnv] = useState<ResourceEnvelope<LambdaFunction> | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -21,7 +23,7 @@ export function LambdaPage() {
     if (forceRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      setEnv(await api.lambda(forceRefresh));
+      setEnv(await api.lambda(forceRefresh, isDemoMode));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -30,7 +32,8 @@ export function LambdaPage() {
 
   useEffect(() => {
     load(false);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoMode]);
 
   if (loading && !env) return <LoadingState label="Discovering Lambda functions..." />;
   if (!env) return null;

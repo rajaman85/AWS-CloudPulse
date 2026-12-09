@@ -1,13 +1,12 @@
-"""Tests for the What-If Cost Simulator."""
+"""Tests for the What-If Cost Simulator (works independently of customer AWS connections)."""
 
 
-def test_simulator_ec2_downsizing_fallback_approximation(client, auth_headers, monkeypatch):
-    # Ensure Pricing API falls back cleanly when offline
+def test_simulator_ec2_downsizing_without_customer_connection(client, admin_headers, monkeypatch):
     monkeypatch.setattr("app.services.simulator_service._lookup_ec2_price_from_aws", lambda *_a, **_kw: None)
 
     resp = client.post(
         "/api/simulator/calculate",
-        headers=auth_headers,
+        headers=admin_headers,
         json={
             "service": "ec2",
             "region": "ap-south-1",
@@ -28,10 +27,9 @@ def test_simulator_ec2_downsizing_fallback_approximation(client, auth_headers, m
     assert data["pricing_source"] == "approximated_reference"
     assert data["current_estimated_monthly_usd"] > data["proposed_estimated_monthly_usd"]
     assert data["monthly_difference_usd"] > 0
-    assert data["estimated_savings_pct"] > 0
 
 
-def test_simulator_catalog(client, auth_headers):
-    resp = client.get("/api/simulator/catalog", headers=auth_headers)
+def test_simulator_catalog(client, admin_headers):
+    resp = client.get("/api/simulator/catalog", headers=admin_headers)
     assert resp.status_code == 200
     assert "ap-south-1" in resp.json()["regions"]

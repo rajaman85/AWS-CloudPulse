@@ -1,6 +1,8 @@
 import React from "react";
-import { AlertTriangle, CheckCircle2, CloudOff, Info, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, CloudOff, FlaskConical, Info, Link2, RefreshCw } from "lucide-react";
 import type { DataOrigin, DataStatus } from "../types/api";
+import { useAppSession } from "../lib/demoContext";
 
 export function formatUsd(val?: number | null, decimals = 2): string {
   if (val === null || val === undefined || Number.isNaN(val)) return "Unavailable";
@@ -32,6 +34,7 @@ export function OriginBadge({
   const styles: Record<string, string> = {
     aws_live: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
     aws_cached: "border-sky-500/30 bg-sky-500/10 text-sky-300",
+    demo: "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-300",
     estimated: "border-amber-500/30 bg-amber-500/10 text-amber-300",
     simulated: "border-violet-500/30 bg-violet-500/10 text-violet-300",
     unavailable: "border-slate-600/50 bg-slate-800/60 text-slate-400",
@@ -39,6 +42,7 @@ export function OriginBadge({
   const defaults: Record<string, string> = {
     aws_live: "AWS Live",
     aws_cached: "AWS Cached",
+    demo: "DEMO DATA",
     estimated: "Estimated",
     simulated: "Simulated",
     unavailable: "Unavailable",
@@ -54,9 +58,9 @@ export function OriginBadge({
 export function ResourceStateBadge({ state }: { state: string }) {
   const norm = state.toLowerCase();
   let cls = "border-slate-600/50 bg-slate-800 text-slate-300";
-  if (["running", "available", "in-use", "active", "enabled"].includes(norm)) {
+  if (["running", "available", "in-use", "active", "enabled", "connected"].includes(norm)) {
     cls = "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
-  } else if (["stopped", "disabled", "inactive"].includes(norm)) {
+  } else if (["stopped", "disabled", "inactive", "pending", "disconnected"].includes(norm)) {
     cls = "border-amber-500/30 bg-amber-500/10 text-amber-300";
   } else if (["terminated", "error", "failed", "deleting"].includes(norm)) {
     cls = "border-rose-500/30 bg-rose-500/10 text-rose-300";
@@ -79,6 +83,19 @@ export function StatusBanner({
   errorCode?: string | null;
   dataOrigin?: DataOrigin;
 }) {
+  const { setDemoMode } = useAppSession();
+
+  if (dataOrigin === "demo") {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fuchsia-500/30 bg-fuchsia-950/20 px-4 py-2.5 text-xs text-fuchsia-200">
+        <div className="flex items-center gap-2">
+          <FlaskConical className="h-4 w-4 shrink-0 text-fuchsia-400" />
+          <span>{message}</span>
+        </div>
+        <OriginBadge origin="demo" />
+      </div>
+    );
+  }
   if (status === "ok") {
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/20 bg-emerald-950/20 px-4 py-2.5 text-xs text-emerald-200">
@@ -102,18 +119,33 @@ export function StatusBanner({
     );
   }
   if (status === "unavailable") {
+    const needsConn = errorCode === "AwsConnectionRequired" || errorCode === "AwsConnectionDisconnected";
     return (
-      <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/25 px-4 py-3 text-sm text-amber-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-950/25 px-4 py-3 text-sm text-amber-200">
         <div className="flex items-start gap-2.5">
           <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
           <div>
             <div className="font-medium">
-              AWS Data Unavailable{errorCode ? ` (${errorCode})` : ""}
+              {needsConn ? "AWS Account Not Connected" : `AWS Data Unavailable${errorCode ? ` (${errorCode})` : ""}`}
             </div>
             <p className="mt-0.5 text-xs text-amber-200/80">{message}</p>
           </div>
         </div>
-        <OriginBadge origin="unavailable" />
+        <div className="flex flex-wrap items-center gap-2">
+          {needsConn && (
+            <>
+              <Link to="/connect-aws" className="cp-btn-primary px-3 py-1.5 text-xs">
+                <Link2 className="h-3.5 w-3.5" />
+                Connect AWS Account
+              </Link>
+              <button onClick={() => setDemoMode(true)} className="cp-btn-secondary px-3 py-1.5 text-xs">
+                <FlaskConical className="h-3.5 w-3.5 text-fuchsia-300" />
+                Try Demo Mode
+              </button>
+            </>
+          )}
+          <OriginBadge origin="unavailable" />
+        </div>
       </div>
     );
   }

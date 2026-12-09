@@ -22,6 +22,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { OverviewResponse } from "../types/api";
 import {
   EmptyStateCard,
@@ -33,6 +34,7 @@ import {
 } from "../components/StatusPrimitives";
 
 export function OverviewPage() {
+  const { isDemoMode } = useAppSession();
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -43,7 +45,7 @@ export function OverviewPage() {
       if (forceRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
-      const res = await api.overview(forceRefresh);
+      const res = await api.overview(forceRefresh, isDemoMode);
       setData(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load overview.");
@@ -55,7 +57,8 @@ export function OverviewPage() {
 
   useEffect(() => {
     load(false);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoMode]);
 
   if (loading && !data) return <LoadingState label="Loading AWS overview..." />;
   if (error && !data) return <StatusBanner status="error" message={error} />;
@@ -88,7 +91,7 @@ export function OverviewPage() {
         refreshing={refreshing}
       />
 
-      {!connection.connected && (
+      {!connection.connected && !isDemoMode && (
         <StatusBanner
           status="unavailable"
           errorCode={connection.error_code}
@@ -153,7 +156,14 @@ export function OverviewPage() {
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-400">Potential Monthly Savings</span>
             <OriginBadge
-              origin={recommendations.total_estimated_monthly_savings_usd !== null && recommendations.total_estimated_monthly_savings_usd !== undefined ? "estimated" : "unavailable"}
+              origin={
+                isDemoMode
+                  ? "demo"
+                  : recommendations.total_estimated_monthly_savings_usd !== null &&
+                    recommendations.total_estimated_monthly_savings_usd !== undefined
+                  ? "estimated"
+                  : "unavailable"
+              }
             />
           </div>
           <div className="mt-3 font-mono text-3xl font-semibold text-emerald-400">
@@ -209,7 +219,7 @@ export function OverviewPage() {
               <Server className="h-4 w-4 text-emerald-400" />
               <h2 className="text-sm font-semibold text-slate-100">EC2 CPU Utilization Snapshot (1h Avg)</h2>
             </div>
-            <OriginBadge origin={utilization_snapshot.length > 0 ? "aws_live" : "unavailable"} />
+            <OriginBadge origin={isDemoMode ? "demo" : utilization_snapshot.length > 0 ? "aws_live" : "unavailable"} />
           </div>
           {utilization_snapshot.length > 0 ? (
             <div className="h-64">

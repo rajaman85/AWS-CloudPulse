@@ -5,7 +5,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.schemas.simulator import SimulationRequest, SimulationResponse, SimulatorCatalogResponse
-from app.services.aws_client import get_aws_client
+from app.services.aws_client import get_platform_client
 
 
 logger = logging.getLogger("cloudpulse.simulator")
@@ -72,7 +72,7 @@ def _lookup_ec2_price_from_aws(instance_type: str, region: str) -> Optional[floa
     if not location:
         return None
     try:
-        pricing = get_aws_client("pricing", region="us-east-1")
+        pricing = get_platform_client("pricing", region="us-east-1")
         resp = pricing.get_products(
             ServiceCode="AmazonEC2",
             Filters=[

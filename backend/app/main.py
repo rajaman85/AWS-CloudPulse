@@ -1,7 +1,6 @@
-"""FastAPI application entrypoint for CloudPulse."""
+"""FastAPI application entrypoint for CloudPulse V2."""
 
 from contextlib import asynccontextmanager
-import logging
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -10,8 +9,10 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import (
     account,
+    admin,
     auth,
     budgets,
+    connections,
     costs,
     health,
     metrics,
@@ -22,7 +23,8 @@ from app.api.routes import (
 from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.core.security import hash_password
-from app.db.database import Base, SessionLocal, engine
+from app.db.database import SessionLocal, engine
+from app.db.migrations import migrate_v1_to_v2
 from app.db.models import User
 
 
@@ -32,22 +34,28 @@ logger = setup_logging(debug=settings.debug, log_file=log_path)
 
 
 def init_db_and_seed() -> None:
-    """Create database tables and seed default admin account if empty."""
-    Base.metadata.create_all(bind=engine)
+    """Run non-destructive V1->V2 migration and preserve/seed the local admin account."""
+    migrate_v1_to_v2(engine)
     db = SessionLocal()
     try:
-        existing = db.query(User).filter(User.username == settings.admin_username).first()
-        if existing is None:
+        existing_admin = db.query(User).filter(User.username == settings.admin_username).first()
+        if existing_admin is None:
             db.add(
                 User(
                     username=settings.admin_username,
                     password_hash=hash_password(settings.admin_password),
                     role="admin",
+                    account_status="active",
                     is_active=True,
                 )
             )
             db.commit()
-            logger.info("Seeded initial dashboard user '%s'.", settings.admin_username)
+            logger.info("Seeded initial administrator account '%s'.", settings.admin_username)
+        else:
+            # Preserve existing admin password_hash and ensure admin role remains intact
+            if existing_admin.role != "admin":
+                existing_admin.role = "admin"
+                db.commit()
     finally:
         db.close()
 
@@ -55,15 +63,20 @@ def init_db_and_seed() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db_and_seed()
-    logger.info("CloudPulse backend started (env=%s, region=%s).", settings.app_env, settings.aws_region)
+    logger.info(
+        "CloudPulse V2 backend started (env=%s, region=%s, cognito_enabled=%s).",
+        settings.app_env,
+        settings.aws_region,
+        settings.cognito_enabled,
+    )
     yield
-    logger.info("CloudPulse backend shutting down.")
+    logger.info("CloudPulse V2 backend shutting down.")
 
 
 app = FastAPI(
-    title="CloudPulse API",
-    description="AWS Resource Intelligence & Cost Optimization Platform API",
-    version="1.0.0",
+    title="CloudPulse V2 API",
+    description="Multi-Tenant AWS Resource Intelligence & Cost Optimization Platform API",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -87,6 +100,7 @@ async def unhandled_exception_handler(_: Request, exc: Exception):
 
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(connections.router, prefix="/api")
 app.include_router(account.router, prefix="/api")
 app.include_router(resources.router, prefix="/api")
 app.include_router(metrics.router, prefix="/api")
@@ -94,3 +108,4 @@ app.include_router(costs.router, prefix="/api")
 app.include_router(recommendations.router, prefix="/api")
 app.include_router(simulator.router, prefix="/api")
 app.include_router(budgets.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")

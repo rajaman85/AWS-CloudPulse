@@ -1,9 +1,34 @@
 export type DataStatus = "ok" | "empty" | "unavailable" | "error";
-export type DataOrigin = "aws_live" | "aws_cached" | "unavailable";
+export type DataOrigin = "aws_live" | "aws_cached" | "demo" | "unavailable";
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  email?: string | null;
+  role: "admin" | "user" | string;
+  account_status: string;
+  auth_provider: "cognito" | "local_admin" | string;
+  mfa_enabled: boolean;
+  created_at?: string | null;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in_minutes: number;
+  username: string;
+  email?: string | null;
+  role: string;
+  auth_provider: string;
+  mfa_required: boolean;
+  challenge_name?: string | null;
+  session?: string | null;
+}
 
 export interface ResourceEnvelope<T> {
   status: DataStatus;
   data_origin: DataOrigin;
+  is_demo?: boolean;
   region: string;
   retrieved_at?: string | null;
   message: string;
@@ -76,13 +101,41 @@ export interface LambdaFunction {
 
 export interface AccountConnectionStatus {
   connected: boolean;
+  connection_id?: number | null;
   credential_source: string;
   region: string;
   account_id_masked?: string | null;
   caller_arn_type?: string | null;
+  connection_status?: string | null;
+  connected_at?: string | null;
+  last_verified_at?: string | null;
+  last_synced_at?: string | null;
   message: string;
   error_code?: string | null;
   checked_at: string;
+}
+
+export interface ConnectionSummary {
+  id: number;
+  aws_account_id_masked: string;
+  region: string;
+  monthly_budget_usd: number;
+  connection_status: string;
+  last_error?: string | null;
+  connected_at?: string | null;
+  last_verified_at?: string | null;
+  last_synced_at?: string | null;
+}
+
+export interface OnboardingStartResponse {
+  connection_id: number;
+  aws_account_id_masked: string;
+  region: string;
+  external_id: string;
+  platform_role_arn: string;
+  recommended_role_name: string;
+  cloudformation_quick_create_url: string;
+  cloudformation_template_yaml: string;
 }
 
 export interface AppSettings {
@@ -121,6 +174,7 @@ export interface RegionCostBreakdown {
 export interface CostAnalysisResponse {
   status: DataStatus;
   data_origin: DataOrigin;
+  is_demo?: boolean;
   granularity: string;
   start_date: string;
   end_date: string;
@@ -161,6 +215,7 @@ export interface MetricSeries {
 export interface ResourceMetricsResponse {
   status: DataStatus;
   data_origin: DataOrigin;
+  is_demo?: boolean;
   resource_type: string;
   resource_id: string;
   region: string;
@@ -191,6 +246,7 @@ export interface Recommendation {
 export interface RecommendationsResponse {
   status: DataStatus;
   data_origin: DataOrigin;
+  is_demo?: boolean;
   region: string;
   retrieved_at?: string | null;
   message: string;
@@ -263,6 +319,7 @@ export interface BudgetItem {
 export interface BudgetsResponse {
   status: DataStatus;
   data_origin: DataOrigin;
+  is_demo?: boolean;
   configured_target_budget_usd: number;
   actual_month_spend_usd?: number | null;
   retrieved_at?: string | null;
@@ -275,6 +332,7 @@ export interface BudgetsResponse {
 export interface OverviewResponse {
   retrieved_at: string;
   region: string;
+  is_demo?: boolean;
   connection: AccountConnectionStatus;
   counts: {
     total_discovered: number | null;
@@ -296,4 +354,41 @@ export interface OverviewResponse {
     total_estimated_monthly_savings_usd?: number | null;
     recent: Recommendation[];
   };
+}
+
+export interface AdminDashboardResponse {
+  checked_at: string;
+  system_health: {
+    api_status: string;
+    database_status: string;
+    environment: string;
+    cognito_configured: boolean;
+    platform_region: string;
+    platform_role_arn: string;
+  };
+  user_stats: {
+    total_registered_users: number;
+    active_users: number;
+    pending_verification_users: number;
+  };
+  connection_stats: {
+    connected_aws_accounts: number;
+    failed_connections: number;
+    disconnected_accounts: number;
+    failed_assume_role_events: number;
+  };
+  usage_stats: {
+    successful_logins: number;
+    manual_resource_refreshes: number;
+  };
+  recent_audit_logs: {
+    id: number;
+    actor: string;
+    action: string;
+    status: string;
+    detail: string;
+    created_at?: string | null;
+  }[];
+  recent_application_logs: string[];
+  privacy_notice: string;
 }

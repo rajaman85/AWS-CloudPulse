@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import { AlertCircle } from "lucide-react";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { ResourceMetricsResponse } from "../types/api";
 import {
   EmptyStateCard,
@@ -23,6 +24,7 @@ import {
 const TIME_RANGES = ["1h", "24h", "7d", "30d"] as const;
 
 export function UtilizationPage() {
+  const { isDemoMode } = useAppSession();
   const [searchParams] = useSearchParams();
   const [resourceType, setResourceType] = useState(searchParams.get("type") || "ec2");
   const [resourceId, setResourceId] = useState(searchParams.get("id") || "");
@@ -35,16 +37,16 @@ export function UtilizationPage() {
     try {
       let ids: string[] = [];
       if (rtype === "ec2") {
-        const res = await api.ec2();
+        const res = await api.ec2(false, isDemoMode);
         ids = res.items.map((i) => i.instance_id);
       } else if (rtype === "rds") {
-        const res = await api.rds();
+        const res = await api.rds(false, isDemoMode);
         ids = res.items.map((i) => i.db_identifier);
       } else if (rtype === "lambda") {
-        const res = await api.lambda();
+        const res = await api.lambda(false, isDemoMode);
         ids = res.items.map((i) => i.function_name);
       } else if (rtype === "s3") {
-        const res = await api.s3();
+        const res = await api.s3(false, isDemoMode);
         ids = res.items.map((i) => i.bucket_name);
       }
       setDiscoveredIds(ids);
@@ -59,13 +61,13 @@ export function UtilizationPage() {
   useEffect(() => {
     loadCandidates(resourceType);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resourceType]);
+  }, [resourceType, isDemoMode]);
 
   const fetchMetrics = async (forceRefresh = false) => {
     if (!resourceId.trim()) return;
     setLoading(true);
     try {
-      const res = await api.metrics(resourceType, resourceId.trim(), timeRange, forceRefresh);
+      const res = await api.metrics(resourceType, resourceId.trim(), timeRange, forceRefresh, isDemoMode);
       setMetrics(res);
     } finally {
       setLoading(false);
@@ -77,7 +79,7 @@ export function UtilizationPage() {
       fetchMetrics(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resourceType, resourceId, timeRange]);
+  }, [resourceType, resourceId, timeRange, isDemoMode]);
 
   return (
     <div className="space-y-6">

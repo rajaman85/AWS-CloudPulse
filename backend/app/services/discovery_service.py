@@ -1,6 +1,6 @@
-"""AWS resource discovery service for EC2, S3, EBS, RDS, and Lambda."""
+"""Tenant-isolated AWS resource discovery service for EC2, S3, EBS, RDS, and Lambda."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import json
 import logging
 from typing import Any, Dict, List, Optional
@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import DiscoveredResource
+from app.db.models import ResourceCache, User
 from app.schemas.aws import (
     EbsVolumeOut,
     Ec2InstanceOut,
@@ -18,12 +18,13 @@ from app.schemas.aws import (
     S3BucketOut,
 )
 from app.services.aws_client import (
+    ConnectionAccessDeniedError,
     classify_aws_error,
-    clear_cache_prefix,
-    get_active_region,
-    get_aws_client,
+    clear_tenant_cache,
     get_cached_payload,
+    get_customer_context,
     set_cached_payload,
+    utcnow,
     utcnow_iso,
 )
 
@@ -31,14 +32,23 @@ from app.services.aws_client import (
 logger = logging.getLogger("cloudpulse.discovery")
 
 
-def _persist_resources(db: Session, resource_type: str, region: str, items: List[Dict[str, Any]]) -> None:
-    """Replace cached DB snapshot for (resource_type, region) after a successful live AWS call."""
-    db.query(DiscoveredResource).filter(
-        DiscoveredResource.resource_type == resource_type,
-        DiscoveredResource.region == region,
+def _persist_resources(
+    db: Session,
+    user_id: int,
+    connection_id: int,
+    resource_type: str,
+    region: str,
+    items: List[Dict[str, Any]],
+) -> None:
+    """Replace tenant-scoped cached snapshot for (user_id, connection_id, resource_type, region)."""
+    db.query(ResourceCache).filter(
+        ResourceCache.user_id == user_id,
+        ResourceCache.aws_connection_id == connection_id,
+        ResourceCache.resource_type == resource_type,
+        ResourceCache.region == region,
     ).delete(synchronize_session=False)
 
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     for item in items:
         res_id = str(
             item.get("instance_id")
@@ -48,26 +58,33 @@ def _persist_resources(db: Session, resource_type: str, region: str, items: List
             or item.get("function_name")
             or ""
         )
-        name = str(item.get("name") or item.get("bucket_name") or item.get("db_identifier") or item.get("function_name") or res_id)
+        name = str(
+            item.get("name")
+            or item.get("bucket_name")
+            or item.get("db_identifier")
+            or item.get("function_name")
+            or res_id
+        )
         state = str(item.get("state") or item.get("status") or item.get("runtime") or "active")
         db.add(
-            DiscoveredResource(
+            ResourceCache(
+                user_id=user_id,
+                aws_connection_id=connection_id,
                 resource_type=resource_type,
                 resource_id=res_id,
                 name=name,
                 region=str(item.get("region") or region),
                 state=state,
-                metadata_json=json.dumps(item, default=str),
-                discovered_at=now,
+                resource_data=json.dumps(item, default=str),
+                last_updated=now,
             )
         )
     db.commit()
 
 
 def _fetch_ec2_recent_cpu(cw_client, instance_id: str) -> tuple[Optional[float], Optional[str]]:
-    """Retrieve average CPU over the last 1 hour for a single EC2 instance."""
     try:
-        end = datetime.now(timezone.utc)
+        end = utcnow()
         start = end - timedelta(hours=1)
         resp = cw_client.get_metric_statistics(
             Namespace="AWS/EC2",
@@ -88,19 +105,40 @@ def _fetch_ec2_recent_cpu(cw_client, instance_id: str) -> tuple[Optional[float],
         return None, f"CloudWatch CPU unavailable ({code})"
 
 
-def discover_ec2(db: Session, region: Optional[str] = None, force_refresh: bool = False) -> ResourceEnvelope:
-    """Discover EC2 instances in the active region."""
-    target_region = region or get_active_region(db)
-    cache_key = f"discovery:ec2:{target_region}"
+def discover_ec2(
+    db: Session,
+    user: User,
+    region: Optional[str] = None,
+    connection_id: Optional[int] = None,
+    force_refresh: bool = False,
+) -> ResourceEnvelope:
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return ResourceEnvelope(
+            status=status,
+            data_origin="unavailable",
+            region=region or get_settings().aws_region,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+            count=0,
+            items=[],
+        )
+
+    suffix = f"discovery:ec2:{ctx.region}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return ResourceEnvelope(**cached)
 
     try:
-        ec2 = get_aws_client("ec2", region=target_region)
-        cw = get_aws_client("cloudwatch", region=target_region)
+        ec2 = ctx.client("ec2")
+        cw = ctx.client("cloudwatch")
         paginator = ec2.get_paginator("describe_instances")
         items: List[Dict[str, Any]] = []
 
@@ -123,7 +161,7 @@ def discover_ec2(db: Session, region: Optional[str] = None, force_refresh: bool 
                         instance_type=inst.get("InstanceType", "unknown"),
                         state=state,
                         availability_zone=inst.get("Placement", {}).get("AvailabilityZone", ""),
-                        region=target_region,
+                        region=ctx.region,
                         launch_time=inst["LaunchTime"].isoformat() if inst.get("LaunchTime") else None,
                         public_ip=inst.get("PublicIpAddress"),
                         private_ip=inst.get("PrivateIpAddress"),
@@ -132,31 +170,34 @@ def discover_ec2(db: Session, region: Optional[str] = None, force_refresh: bool 
                     )
                     items.append(model.model_dump())
 
-        _persist_resources(db, "ec2", target_region, items)
+        _persist_resources(db, user.id, ctx.connection.id, "ec2", ctx.region, items)
+        ctx.connection.last_synced_at = utcnow()
+        db.commit()
+
         status = "ok" if items else "empty"
         message = (
-            f"Discovered {len(items)} EC2 instance(s) in {target_region}."
+            f"Discovered {len(items)} EC2 instance(s) in {ctx.region}."
             if items
-            else f"No EC2 instances found in {target_region}."
+            else f"No EC2 instances found in {ctx.region}."
         )
         payload = ResourceEnvelope(
             status=status,
             data_origin="aws_live",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=message,
             count=len(items),
             items=items,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, get_settings().discovery_cache_ttl_seconds)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, get_settings().discovery_cache_ttl_seconds)
         return ResourceEnvelope(**payload)
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
-        logger.warning("EC2 discovery failed in %s (%s): %s", target_region, code, msg)
+        logger.warning("EC2 discovery failed for user=%s conn=%s (%s): %s", user.id, ctx.connection.id, code, msg)
         return ResourceEnvelope(
             status=status,
             data_origin="unavailable",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=msg,
             error_code=code,
@@ -166,9 +207,8 @@ def discover_ec2(db: Session, region: Optional[str] = None, force_refresh: bool 
 
 
 def _fetch_s3_daily_metric(cw_client, bucket_name: str, metric_name: str, storage_type: str) -> Optional[int]:
-    """Query S3 daily storage metrics (published once per day by AWS CloudWatch)."""
     try:
-        end = datetime.now(timezone.utc)
+        end = utcnow()
         start = end - timedelta(days=3)
         resp = cw_client.get_metric_statistics(
             Namespace="AWS/S3",
@@ -190,18 +230,39 @@ def _fetch_s3_daily_metric(cw_client, bucket_name: str, metric_name: str, storag
         return None
 
 
-def discover_s3(db: Session, region: Optional[str] = None, force_refresh: bool = False) -> ResourceEnvelope:
-    """Discover S3 buckets across the account along with region and configuration metadata."""
-    target_region = region or get_active_region(db)
-    cache_key = f"discovery:s3:{target_region}"
+def discover_s3(
+    db: Session,
+    user: User,
+    region: Optional[str] = None,
+    connection_id: Optional[int] = None,
+    force_refresh: bool = False,
+) -> ResourceEnvelope:
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return ResourceEnvelope(
+            status=status,
+            data_origin="unavailable",
+            region=region or get_settings().aws_region,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+            count=0,
+            items=[],
+        )
+
+    suffix = f"discovery:s3:{ctx.region}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return ResourceEnvelope(**cached)
 
     try:
-        s3 = get_aws_client("s3", region=target_region)
+        s3 = ctx.client("s3")
         resp = s3.list_buckets()
         items: List[Dict[str, Any]] = []
 
@@ -216,45 +277,36 @@ def discover_s3(db: Session, region: Optional[str] = None, force_refresh: bool =
 
             versioning_status = None
             try:
-                ver = s3.get_bucket_versioning(Bucket=name)
-                versioning_status = ver.get("Status", "Disabled")
+                versioning_status = s3.get_bucket_versioning(Bucket=name).get("Status", "Disabled")
             except Exception:
-                versioning_status = None
+                pass
 
             encryption_enabled = None
             try:
                 s3.get_bucket_encryption(Bucket=name)
                 encryption_enabled = True
-            except ClientError as ce:
-                code = ce.response.get("Error", {}).get("Code", "")
+            except Exception as ce:
+                code = getattr(ce, "response", {}).get("Error", {}).get("Code", "")
                 if code == "ServerSideEncryptionConfigurationNotFoundError":
                     encryption_enabled = False
-            except Exception:
-                encryption_enabled = None
 
             public_blocked = None
             try:
                 pab = s3.get_public_access_block(Bucket=name).get("PublicAccessBlockConfiguration", {})
                 public_blocked = all(
                     bool(pab.get(k, False))
-                    for k in (
-                        "BlockPublicAcls",
-                        "IgnorePublicAcls",
-                        "BlockPublicPolicy",
-                        "RestrictPublicBuckets",
-                    )
+                    for k in ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
                 )
-            except ClientError as ce:
-                if ce.response.get("Error", {}).get("Code") == "NoSuchPublicAccessBlockConfiguration":
+            except Exception as ce:
+                code = getattr(ce, "response", {}).get("Error", {}).get("Code", "")
+                if code == "NoSuchPublicAccessBlockConfiguration":
                     public_blocked = False
-            except Exception:
-                public_blocked = None
 
             storage_bytes = None
             object_count = None
             storage_note = "S3 CloudWatch storage metrics update once every 24 hours."
             if bucket_region != "unknown":
-                cw_bucket = get_aws_client("cloudwatch", region=bucket_region)
+                cw_bucket = ctx.client("cloudwatch", region_override=bucket_region)
                 storage_bytes = _fetch_s3_daily_metric(cw_bucket, name, "BucketSizeBytes", "StandardStorage")
                 object_count = _fetch_s3_daily_metric(cw_bucket, name, "NumberOfObjects", "AllStorageTypes")
                 if storage_bytes is None:
@@ -273,31 +325,31 @@ def discover_s3(db: Session, region: Optional[str] = None, force_refresh: bool =
             )
             items.append(model.model_dump())
 
-        _persist_resources(db, "s3", target_region, items)
+        _persist_resources(db, user.id, ctx.connection.id, "s3", ctx.region, items)
         status = "ok" if items else "empty"
         message = (
-            f"Discovered {len(items)} S3 bucket(s) in the AWS account."
+            f"Discovered {len(items)} S3 bucket(s) in your AWS account."
             if items
-            else "No S3 buckets found in the AWS account."
+            else "No S3 buckets found in your AWS account."
         )
         payload = ResourceEnvelope(
             status=status,
             data_origin="aws_live",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=message,
             count=len(items),
             items=items,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, get_settings().discovery_cache_ttl_seconds)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, get_settings().discovery_cache_ttl_seconds)
         return ResourceEnvelope(**payload)
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
-        logger.warning("S3 discovery failed (%s): %s", code, msg)
+        logger.warning("S3 discovery failed for user=%s (%s): %s", user.id, code, msg)
         return ResourceEnvelope(
             status=status,
             data_origin="unavailable",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=msg,
             error_code=code,
@@ -306,18 +358,39 @@ def discover_s3(db: Session, region: Optional[str] = None, force_refresh: bool =
         )
 
 
-def discover_ebs(db: Session, region: Optional[str] = None, force_refresh: bool = False) -> ResourceEnvelope:
-    """Discover EBS volumes and snapshot counts in the active region."""
-    target_region = region or get_active_region(db)
-    cache_key = f"discovery:ebs:{target_region}"
+def discover_ebs(
+    db: Session,
+    user: User,
+    region: Optional[str] = None,
+    connection_id: Optional[int] = None,
+    force_refresh: bool = False,
+) -> ResourceEnvelope:
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return ResourceEnvelope(
+            status=status,
+            data_origin="unavailable",
+            region=region or get_settings().aws_region,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+            count=0,
+            items=[],
+        )
+
+    suffix = f"discovery:ebs:{ctx.region}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return ResourceEnvelope(**cached)
 
     try:
-        ec2 = get_aws_client("ec2", region=target_region)
+        ec2 = ctx.client("ec2")
         snap_map: Dict[str, List[Dict[str, Any]]] = {}
         try:
             snap_paginator = ec2.get_paginator("describe_snapshots")
@@ -338,7 +411,7 @@ def discover_ebs(db: Session, region: Optional[str] = None, force_refresh: bool 
                 att = attachments[0] if attachments else {}
                 snaps = sorted(
                     snap_map.get(vid, []),
-                    key=lambda s: s.get("StartTime") or datetime.min.replace(tzinfo=timezone.utc),
+                    key=lambda s: s.get("StartTime") or utcnow().replace(year=1970),
                     reverse=True,
                 )
                 model = EbsVolumeOut(
@@ -347,7 +420,7 @@ def discover_ebs(db: Session, region: Optional[str] = None, force_refresh: bool 
                     size_gb=int(vol.get("Size", 0)),
                     state=vol.get("State", "unknown"),
                     availability_zone=vol.get("AvailabilityZone", ""),
-                    region=target_region,
+                    region=ctx.region,
                     encrypted=bool(vol.get("Encrypted", False)),
                     attached_instance_id=att.get("InstanceId"),
                     attachment_state=att.get("State"),
@@ -356,31 +429,31 @@ def discover_ebs(db: Session, region: Optional[str] = None, force_refresh: bool 
                 )
                 items.append(model.model_dump())
 
-        _persist_resources(db, "ebs", target_region, items)
+        _persist_resources(db, user.id, ctx.connection.id, "ebs", ctx.region, items)
         status = "ok" if items else "empty"
         message = (
-            f"Discovered {len(items)} EBS volume(s) in {target_region}."
+            f"Discovered {len(items)} EBS volume(s) in {ctx.region}."
             if items
-            else f"No EBS volumes found in {target_region}."
+            else f"No EBS volumes found in {ctx.region}."
         )
         payload = ResourceEnvelope(
             status=status,
             data_origin="aws_live",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=message,
             count=len(items),
             items=items,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, get_settings().discovery_cache_ttl_seconds)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, get_settings().discovery_cache_ttl_seconds)
         return ResourceEnvelope(**payload)
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
-        logger.warning("EBS discovery failed in %s (%s): %s", target_region, code, msg)
+        logger.warning("EBS discovery failed for user=%s (%s): %s", user.id, code, msg)
         return ResourceEnvelope(
             status=status,
             data_origin="unavailable",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=msg,
             error_code=code,
@@ -389,24 +462,48 @@ def discover_ebs(db: Session, region: Optional[str] = None, force_refresh: bool 
         )
 
 
-def discover_rds(db: Session, region: Optional[str] = None, force_refresh: bool = False) -> ResourceEnvelope:
-    """Discover RDS database instances in the active region."""
-    target_region = region or get_active_region(db)
-    cache_key = f"discovery:rds:{target_region}"
+def discover_rds(
+    db: Session,
+    user: User,
+    region: Optional[str] = None,
+    connection_id: Optional[int] = None,
+    force_refresh: bool = False,
+) -> ResourceEnvelope:
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return ResourceEnvelope(
+            status=status,
+            data_origin="unavailable",
+            region=region or get_settings().aws_region,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+            count=0,
+            items=[],
+        )
+
+    suffix = f"discovery:rds:{ctx.region}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return ResourceEnvelope(**cached)
 
     try:
-        rds = get_aws_client("rds", region=target_region)
+        rds = ctx.client("rds")
         paginator = rds.get_paginator("describe_db_instances")
         items: List[Dict[str, Any]] = []
+        seen_ids = set()
         for page in paginator.paginate():
             for db_inst in page.get("DBInstances", []):
+                ident = db_inst["DBInstanceIdentifier"]
+                seen_ids.add(ident)
                 model = RdsInstanceOut(
-                    db_identifier=db_inst["DBInstanceIdentifier"],
+                    db_identifier=ident,
                     engine=db_inst.get("Engine", "unknown"),
                     engine_version=db_inst.get("EngineVersion"),
                     instance_class=db_inst.get("DBInstanceClass", "unknown"),
@@ -414,35 +511,59 @@ def discover_rds(db: Session, region: Optional[str] = None, force_refresh: bool 
                     allocated_storage_gb=db_inst.get("AllocatedStorage"),
                     storage_type=db_inst.get("StorageType"),
                     multi_az=bool(db_inst.get("MultiAZ", False)),
-                    region=target_region,
+                    region=ctx.region,
                 )
                 items.append(model.model_dump())
 
-        _persist_resources(db, "rds", target_region, items)
+        # Also inspect Aurora / RDS DB clusters when permitted
+        try:
+            cluster_paginator = rds.get_paginator("describe_db_clusters")
+            for page in cluster_paginator.paginate():
+                for cl in page.get("DBClusters", []):
+                    cid = cl["DBClusterIdentifier"]
+                    if cid in seen_ids:
+                        continue
+                    items.append(
+                        RdsInstanceOut(
+                            db_identifier=cid,
+                            engine=f"{cl.get('Engine', 'aurora')} (cluster)",
+                            engine_version=cl.get("EngineVersion"),
+                            instance_class=cl.get("DBClusterInstanceClass", "serverless/cluster"),
+                            status=cl.get("Status", "unknown"),
+                            allocated_storage_gb=cl.get("AllocatedStorage"),
+                            storage_type="aurora-cluster",
+                            multi_az=bool(cl.get("MultiAZ", False)),
+                            region=ctx.region,
+                        ).model_dump()
+                    )
+        except Exception:
+            pass
+
+        _persist_resources(db, user.id, ctx.connection.id, "rds", ctx.region, items)
         status = "ok" if items else "empty"
         message = (
-            f"Discovered {len(items)} RDS database(s) in {target_region}."
+            f"Discovered {len(items)} RDS database(s)/cluster(s) in {ctx.region}."
             if items
-            else f"No RDS databases found in {target_region}."
+            else f"No RDS databases found in {ctx.region}."
         )
         payload = ResourceEnvelope(
             status=status,
             data_origin="aws_live",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=message,
             count=len(items),
             items=items,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, get_settings().discovery_cache_ttl_seconds)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, get_settings().discovery_cache_ttl_seconds)
         return ResourceEnvelope(**payload)
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
-        logger.warning("RDS discovery failed in %s (%s): %s", target_region, code, msg)
+        logger.warning("RDS discovery failed for user=%s (%s): %s", user.id, code, msg)
         return ResourceEnvelope(
             status=status,
             data_origin="unavailable",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=msg,
             error_code=code,
@@ -451,18 +572,39 @@ def discover_rds(db: Session, region: Optional[str] = None, force_refresh: bool 
         )
 
 
-def discover_lambda(db: Session, region: Optional[str] = None, force_refresh: bool = False) -> ResourceEnvelope:
-    """Discover Lambda functions in the active region."""
-    target_region = region or get_active_region(db)
-    cache_key = f"discovery:lambda:{target_region}"
+def discover_lambda(
+    db: Session,
+    user: User,
+    region: Optional[str] = None,
+    connection_id: Optional[int] = None,
+    force_refresh: bool = False,
+) -> ResourceEnvelope:
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return ResourceEnvelope(
+            status=status,
+            data_origin="unavailable",
+            region=region or get_settings().aws_region,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+            count=0,
+            items=[],
+        )
+
+    suffix = f"discovery:lambda:{ctx.region}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return ResourceEnvelope(**cached)
 
     try:
-        lam = get_aws_client("lambda", region=target_region)
+        lam = ctx.client("lambda")
         paginator = lam.get_paginator("list_functions")
         items: List[Dict[str, Any]] = []
         for page in paginator.paginate():
@@ -474,35 +616,35 @@ def discover_lambda(db: Session, region: Optional[str] = None, force_refresh: bo
                     timeout_seconds=fn.get("Timeout"),
                     last_modified=fn.get("LastModified"),
                     code_size_bytes=fn.get("CodeSize"),
-                    region=target_region,
+                    region=ctx.region,
                 )
                 items.append(model.model_dump())
 
-        _persist_resources(db, "lambda", target_region, items)
+        _persist_resources(db, user.id, ctx.connection.id, "lambda", ctx.region, items)
         status = "ok" if items else "empty"
         message = (
-            f"Discovered {len(items)} Lambda function(s) in {target_region}."
+            f"Discovered {len(items)} Lambda function(s) in {ctx.region}."
             if items
-            else f"No Lambda functions found in {target_region}."
+            else f"No Lambda functions found in {ctx.region}."
         )
         payload = ResourceEnvelope(
             status=status,
             data_origin="aws_live",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=message,
             count=len(items),
             items=items,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, get_settings().discovery_cache_ttl_seconds)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, get_settings().discovery_cache_ttl_seconds)
         return ResourceEnvelope(**payload)
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
-        logger.warning("Lambda discovery failed in %s (%s): %s", target_region, code, msg)
+        logger.warning("Lambda discovery failed for user=%s (%s): %s", user.id, code, msg)
         return ResourceEnvelope(
             status=status,
             data_origin="unavailable",
-            region=target_region,
+            region=ctx.region,
             retrieved_at=utcnow_iso(),
             message=msg,
             error_code=code,
@@ -511,14 +653,27 @@ def discover_lambda(db: Session, region: Optional[str] = None, force_refresh: bo
         )
 
 
-def refresh_all_resources(db: Session, region: Optional[str] = None) -> Dict[str, ResourceEnvelope]:
-    """Invalidate discovery cache and run fresh discovery across all 5 resource types."""
-    target_region = region or get_active_region(db)
-    clear_cache_prefix(db, "discovery:")
+def refresh_all_resources(
+    db: Session,
+    user: User,
+    region: Optional[str] = None,
+    connection_id: Optional[int] = None,
+) -> Dict[str, ResourceEnvelope]:
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+        clear_tenant_cache(db, user.id, ctx.connection.id, suffix_prefix="discovery:")
+        target_region = ctx.region
+        conn_id = ctx.connection.id
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception:
+        target_region = region
+        conn_id = connection_id
+
     return {
-        "ec2": discover_ec2(db, region=target_region, force_refresh=True),
-        "s3": discover_s3(db, region=target_region, force_refresh=True),
-        "ebs": discover_ebs(db, region=target_region, force_refresh=True),
-        "rds": discover_rds(db, region=target_region, force_refresh=True),
-        "lambda": discover_lambda(db, region=target_region, force_refresh=True),
+        "ec2": discover_ec2(db, user, region=target_region, connection_id=conn_id, force_refresh=True),
+        "s3": discover_s3(db, user, region=target_region, connection_id=conn_id, force_refresh=True),
+        "ebs": discover_ebs(db, user, region=target_region, connection_id=conn_id, force_refresh=True),
+        "rds": discover_rds(db, user, region=target_region, connection_id=conn_id, force_refresh=True),
+        "lambda": discover_lambda(db, user, region=target_region, connection_id=conn_id, force_refresh=True),
     }

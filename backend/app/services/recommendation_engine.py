@@ -1,15 +1,21 @@
-"""Transparent, rule-based AWS cost optimization recommendation engine."""
+"""Tenant-isolated transparent rule-based optimization recommendation engine."""
 
-from datetime import datetime, timezone
 import json
 import logging
 from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.db.models import RecommendationRecord
+from app.core.config import get_settings
+from app.db.models import RecommendationRecord, User
 from app.schemas.recommendations import RecommendationOut, RecommendationsResponse
-from app.services.aws_client import get_active_region, utcnow_iso
+from app.services.aws_client import (
+    ConnectionAccessDeniedError,
+    classify_aws_error,
+    get_customer_context,
+    utcnow,
+    utcnow_iso,
+)
 from app.services.cloudwatch_service import get_resource_metrics
 from app.services.discovery_service import (
     discover_ebs,
@@ -22,7 +28,6 @@ from app.services.discovery_service import (
 
 logger = logging.getLogger("cloudpulse.recommendations")
 
-# Approximate ap-south-1 Linux on-demand hourly rates used ONLY for defensible downsizing estimates
 AP_SOUTH_1_EC2_HOURLY: Dict[str, float] = {
     "t4g.micro": 0.0056,
     "t4g.small": 0.0112,
@@ -52,26 +57,28 @@ HOURS_PER_MONTH = 730.0
 EBS_RATE_PER_GB_MO = {"gp3": 0.08, "gp2": 0.10, "io1": 0.125, "io2": 0.125, "st1": 0.045, "sc1": 0.015}
 
 
-def _persist_recommendations(db: Session, recs: List[RecommendationOut]) -> None:
-    db.query(RecommendationRecord).delete(synchronize_session=False)
-    now = datetime.now(timezone.utc)
+def _persist_recommendations(
+    db: Session,
+    user_id: int,
+    connection_id: int,
+    recs: List[RecommendationOut],
+) -> None:
+    db.query(RecommendationRecord).filter(
+        RecommendationRecord.user_id == user_id,
+        RecommendationRecord.aws_connection_id == connection_id,
+    ).delete(synchronize_session=False)
+    now = utcnow()
     for rec in recs:
         db.add(
             RecommendationRecord(
+                user_id=user_id,
+                aws_connection_id=connection_id,
                 rec_key=rec.rec_key,
                 resource_id=rec.resource_id,
-                resource_type=rec.resource_type,
-                reason=rec.reason,
-                supporting_metrics_json=json.dumps(rec.supporting_metrics, default=str),
-                observation_period=rec.observation_period,
-                current_configuration=rec.current_configuration,
-                suggested_action=rec.suggested_action,
-                estimated_monthly_savings_usd=rec.estimated_monthly_savings_usd,
-                savings_note=rec.savings_note,
-                confidence_level=rec.confidence_level,
-                risk_level=rec.risk_level,
-                console_action_hint=rec.console_action_hint,
-                generated_at=now,
+                recommendation_type=rec.resource_type,
+                details=json.dumps(rec.model_dump(), default=str),
+                estimated_savings=rec.estimated_monthly_savings_usd,
+                created_at=now,
             )
         )
     db.commit()
@@ -79,18 +86,36 @@ def _persist_recommendations(db: Session, recs: List[RecommendationOut]) -> None
 
 def generate_recommendations(
     db: Session,
+    user: User,
     region: Optional[str] = None,
+    connection_id: Optional[int] = None,
     force_refresh: bool = False,
     prefetched: Optional[Dict[str, object]] = None,
 ) -> RecommendationsResponse:
-    """Evaluate discovered resources and 7-day CloudWatch history to produce explainable recommendations."""
-    target_region = region or get_active_region(db)
+    """Evaluate customer resources and 7-day CloudWatch history for the authenticated tenant."""
+    try:
+        ctx = get_customer_context(db, user, region_override=region, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return RecommendationsResponse(
+            status=status,
+            data_origin="unavailable",
+            region=region or get_settings().aws_region,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+        )
 
-    ec2_res = (prefetched or {}).get("ec2") or discover_ec2(db, region=target_region, force_refresh=force_refresh)
-    ebs_res = (prefetched or {}).get("ebs") or discover_ebs(db, region=target_region, force_refresh=force_refresh)
-    rds_res = (prefetched or {}).get("rds") or discover_rds(db, region=target_region, force_refresh=force_refresh)
-    lam_res = (prefetched or {}).get("lambda") or discover_lambda(db, region=target_region, force_refresh=force_refresh)
-    s3_res = (prefetched or {}).get("s3") or discover_s3(db, region=target_region, force_refresh=force_refresh)
+    target_region = ctx.region
+    conn_id = ctx.connection.id
+
+    ec2_res = (prefetched or {}).get("ec2") or discover_ec2(db, user, region=target_region, connection_id=conn_id, force_refresh=force_refresh)
+    ebs_res = (prefetched or {}).get("ebs") or discover_ebs(db, user, region=target_region, connection_id=conn_id, force_refresh=force_refresh)
+    rds_res = (prefetched or {}).get("rds") or discover_rds(db, user, region=target_region, connection_id=conn_id, force_refresh=force_refresh)
+    lam_res = (prefetched or {}).get("lambda") or discover_lambda(db, user, region=target_region, connection_id=conn_id, force_refresh=force_refresh)
+    s3_res = (prefetched or {}).get("s3") or discover_s3(db, user, region=target_region, connection_id=conn_id, force_refresh=force_refresh)
 
     envelopes = [ec2_res, ebs_res, rds_res, lam_res, s3_res]
     if all(env.status == "unavailable" for env in envelopes):
@@ -105,13 +130,12 @@ def generate_recommendations(
 
     recommendations: List[RecommendationOut] = []
 
-    # 1. EC2 utilization rules (7-day historical window)
     for inst in ec2_res.items:
         if inst.get("state") != "running":
             continue
         iid = inst["instance_id"]
         itype = inst.get("instance_type", "unknown")
-        metrics = get_resource_metrics(db, "ec2", iid, time_range="7d", region=target_region, force_refresh=force_refresh)
+        metrics = get_resource_metrics(db, user, "ec2", iid, time_range="7d", region=target_region, connection_id=conn_id, force_refresh=force_refresh)
         cpu_series = next((s for s in metrics.series if s.metric_name == "CPUUtilization"), None)
         net_in = next((s for s in metrics.series if s.metric_name == "NetworkIn"), None)
         net_out = next((s for s in metrics.series if s.metric_name == "NetworkOut"), None)
@@ -146,7 +170,7 @@ def generate_recommendations(
                         suggested_action="Verify whether any scheduled jobs or listeners depend on this instance; if unused, stop it or schedule off-hours shutdown.",
                         estimated_monthly_savings_usd=est_savings,
                         savings_note=(
-                            f"Estimated on-demand compute savings in {target_region} if stopped 100% of the month (excludes EBS storage charges and Free Tier credits)."
+                            f"Estimated on-demand compute savings in {target_region} if stopped 100% of the month."
                             if est_savings is not None
                             else "Instance rate not in reference catalog; savings not estimated."
                         ),
@@ -176,14 +200,13 @@ def generate_recommendations(
                         current_configuration=f"{itype}",
                         suggested_action=f"Consider downsizing from {itype} to {target_type} after verifying memory usage (RAM metrics require CloudWatch Agent).",
                         estimated_monthly_savings_usd=est_savings,
-                        savings_note="Estimated on-demand Linux compute difference in ap-south-1; verify RAM footprint before resizing.",
+                        savings_note=f"Estimated on-demand Linux compute difference in {target_region}; verify RAM footprint before resizing.",
                         confidence_level="medium",
                         risk_level="medium",
                         console_action_hint=f"AWS Console -> EC2 -> Instances -> Select {iid} -> Stop -> Actions -> Instance settings -> Change instance type.",
                     )
                 )
 
-    # 2. EBS rules (unattached & gp2 -> gp3)
     for vol in ebs_res.items:
         vid = vol["volume_id"]
         vtype = vol.get("volume_type", "unknown")
@@ -226,19 +249,18 @@ def generate_recommendations(
                     current_configuration=f"{size_gb} GiB gp2",
                     suggested_action="Modify volume type from gp2 to gp3 (online modification supported with zero downtime in most cases).",
                     estimated_monthly_savings_usd=est_savings,
-                    savings_note="Estimated storage rate delta ($0.10 -> $0.08/GB-month) in ap-south-1.",
+                    savings_note=f"Estimated storage rate delta ($0.10 -> $0.08/GB-month) in {target_region}.",
                     confidence_level="high",
                     risk_level="low",
                     console_action_hint=f"AWS Console -> EC2 -> Volumes -> Select {vid} -> Actions -> Modify volume -> Type: gp3.",
                 )
             )
 
-    # 3. RDS utilization rules (7-day window)
     for db_inst in rds_res.items:
         db_id = db_inst["db_identifier"]
         if db_inst.get("status") != "available":
             continue
-        metrics = get_resource_metrics(db, "rds", db_id, time_range="7d", region=target_region, force_refresh=force_refresh)
+        metrics = get_resource_metrics(db, user, "rds", db_id, time_range="7d", region=target_region, connection_id=conn_id, force_refresh=force_refresh)
         cpu_s = next((s for s in metrics.series if s.metric_name == "CPUUtilization"), None)
         conn_s = next((s for s in metrics.series if s.metric_name == "DatabaseConnections"), None)
         if cpu_s and cpu_s.available and cpu_s.average_value is not None:
@@ -263,11 +285,10 @@ def generate_recommendations(
                     )
                 )
 
-    # 4. Lambda rules (7-day window)
     for fn in lam_res.items:
         fname = fn["function_name"]
         timeout_ms = (fn.get("timeout_seconds") or 3) * 1000
-        metrics = get_resource_metrics(db, "lambda", fname, time_range="7d", region=target_region, force_refresh=force_refresh)
+        metrics = get_resource_metrics(db, user, "lambda", fname, time_range="7d", region=target_region, connection_id=conn_id, force_refresh=force_refresh)
         inv_s = next((s for s in metrics.series if s.metric_name == "Invocations"), None)
         dur_s = next((s for s in metrics.series if s.metric_name == "Duration"), None)
         err_s = next((s for s in metrics.series if s.metric_name == "Errors"), None)
@@ -314,11 +335,10 @@ def generate_recommendations(
                 )
             )
 
-    # 5. S3 optimization & hygiene rules
     for bucket in s3_res.items:
         bname = bucket["bucket_name"]
         size_bytes = bucket.get("storage_bytes")
-        if size_bytes is not None and size_bytes > 5 * 1024**3:  # > 5 GiB
+        if size_bytes is not None and size_bytes > 5 * 1024**3:
             size_gb = round(size_bytes / (1024**3), 2)
             recommendations.append(
                 RecommendationOut(
@@ -329,23 +349,23 @@ def generate_recommendations(
                     supporting_metrics={"standard_storage_gb": size_gb, "object_count": bucket.get("object_count")},
                     observation_period="Latest daily S3 CloudWatch storage metric",
                     current_configuration=f"StandardStorage ({size_gb} GiB), Versioning={bucket.get('versioning_status')}",
-                    suggested_action="Add an S3 Lifecycle rule to transition older/noncurrent objects to Standard-IA or Glacier Instant Retrieval after 30–90 days.",
+                    suggested_action="Add an S3 Lifecycle rule to transition older/noncurrent objects to Standard-IA or Glacier Instant Retrieval after 30-90 days.",
                     estimated_monthly_savings_usd=None,
-                    savings_note="Savings depend on object access frequency and minimum object size (>128 KB) for IA/Intelligent-Tiering.",
+                    savings_note="Savings depend on object access frequency and minimum object size (>128 KB).",
                     confidence_level="medium",
                     risk_level="low",
                     console_action_hint=f"AWS Console -> S3 -> {bname} -> Management -> Create lifecycle rule.",
                 )
             )
 
-    _persist_recommendations(db, recommendations)
+    _persist_recommendations(db, user.id, conn_id, recommendations)
     calculable = [r.estimated_monthly_savings_usd for r in recommendations if r.estimated_monthly_savings_usd is not None]
     total_est = round(sum(calculable), 2) if calculable else None
     status = "ok" if recommendations else "empty"
     message = (
         f"Generated {len(recommendations)} explainable recommendation(s) from live AWS configuration and 7-day CloudWatch history."
         if recommendations
-        else "No optimization issues detected across currently discovered resources."
+        else "No optimization issues detected across your currently discovered resources."
     )
 
     return RecommendationsResponse(

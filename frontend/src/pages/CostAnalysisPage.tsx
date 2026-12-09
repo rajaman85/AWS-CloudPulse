@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../lib/api";
+import { useAppSession } from "../lib/demoContext";
 import type { CostAnalysisResponse } from "../types/api";
 import {
   EmptyStateCard,
@@ -22,6 +23,7 @@ import {
 } from "../components/StatusPrimitives";
 
 export function CostAnalysisPage() {
+  const { isDemoMode } = useAppSession();
   const [granularity, setGranularity] = useState<"MONTHLY" | "DAILY">("MONTHLY");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -42,6 +44,7 @@ export function CostAnalysisPage() {
         service: serviceFilter !== "ALL" ? serviceFilter : undefined,
         region: regionFilter !== "ALL" ? regionFilter : undefined,
         force_refresh: forceRefresh,
+        demo: isDemoMode,
       });
       setData(res);
     } finally {
@@ -53,7 +56,7 @@ export function CostAnalysisPage() {
   useEffect(() => {
     load(false, granularity);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [granularity]);
+  }, [granularity, isDemoMode]);
 
   if (loading && !data) return <LoadingState label="Querying AWS Cost Explorer..." />;
   if (!data) return null;

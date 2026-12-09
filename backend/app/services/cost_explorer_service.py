@@ -1,13 +1,13 @@
-"""AWS Cost Explorer integration service with SQLite TTL caching."""
+"""Tenant-isolated AWS Cost Explorer integration service with SQLite TTL caching."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 import logging
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import CostRecord
+from app.db.models import CostCache, User
 from app.schemas.costs import (
     CostAnalysisResponse,
     CostTrendPoint,
@@ -15,11 +15,13 @@ from app.schemas.costs import (
     ServiceCostBreakdown,
 )
 from app.services.aws_client import (
+    ConnectionAccessDeniedError,
     classify_aws_error,
-    clear_cache_prefix,
-    get_aws_client,
+    clear_tenant_cache,
     get_cached_payload,
+    get_customer_context,
     set_cached_payload,
+    utcnow,
     utcnow_iso,
 )
 
@@ -29,14 +31,11 @@ logger = logging.getLogger("cloudpulse.costs")
 
 def _default_date_window(granularity: str) -> tuple[str, str]:
     today = date.today()
-    # Cost Explorer end date is exclusive; use tomorrow so today's partial data is included if available
     end = (today + timedelta(days=1)).isoformat()
     if granularity == "MONTHLY":
-        # Last 6 months starting on 1st of month
         first_this_month = today.replace(day=1)
         start_month = (first_this_month - timedelta(days=150)).replace(day=1)
         return start_month.isoformat(), end
-    # DAILY: last 30 days
     start = (today - timedelta(days=29)).isoformat()
     return start, end
 
@@ -54,34 +53,43 @@ def _build_ce_filter(service_filter: Optional[str], region_filter: Optional[str]
     return {"And": clauses}
 
 
-def _persist_cost_trends(db: Session, granularity: str, trends: List[CostTrendPoint]) -> None:
+def _persist_cost_trends(
+    db: Session,
+    user_id: int,
+    connection_id: int,
+    granularity: str,
+    trends: List[CostTrendPoint],
+) -> None:
+    now = utcnow()
     for pt in trends:
+        period_key = f"{pt.period_start}..{pt.period_end}|{granularity}"
         existing = (
-            db.query(CostRecord)
+            db.query(CostCache)
             .filter(
-                CostRecord.period_start == pt.period_start,
-                CostRecord.period_end == pt.period_end,
-                CostRecord.granularity == granularity,
-                CostRecord.service_name == "TOTAL",
-                CostRecord.region == "ALL",
+                CostCache.user_id == user_id,
+                CostCache.aws_connection_id == connection_id,
+                CostCache.period == period_key,
+                CostCache.service == "TOTAL",
+                CostCache.region == "ALL",
             )
             .first()
         )
         if existing:
             existing.amount = pt.amount
             existing.currency = pt.currency
-            existing.recorded_at = datetime.now(timezone.utc)
+            existing.last_updated = now
         else:
             db.add(
-                CostRecord(
-                    period_start=pt.period_start,
-                    period_end=pt.period_end,
-                    granularity=granularity,
-                    service_name="TOTAL",
+                CostCache(
+                    user_id=user_id,
+                    aws_connection_id=connection_id,
+                    period=period_key,
+                    service="TOTAL",
                     region="ALL",
                     amount=pt.amount,
                     currency=pt.currency,
                     cost_type="actual_billed",
+                    last_updated=now,
                 )
             )
     db.commit()
@@ -89,31 +97,50 @@ def _persist_cost_trends(db: Session, granularity: str, trends: List[CostTrendPo
 
 def get_cost_analysis(
     db: Session,
+    user: User,
     granularity: str = "MONTHLY",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     service_filter: Optional[str] = None,
     region_filter: Optional[str] = None,
+    connection_id: Optional[int] = None,
     force_refresh: bool = False,
 ) -> CostAnalysisResponse:
-    """Query AWS Cost Explorer for actual unblended spend, trends, service & region breakdowns."""
+    """Query Cost Explorer strictly through the customer's assumed IAM role (never platform EC2 role)."""
     norm_granularity = "DAILY" if granularity.upper() == "DAILY" else "MONTHLY"
     default_start, default_end = _default_date_window(norm_granularity)
     s_date = start_date or default_start
     e_date = end_date or default_end
 
-    cache_key = f"ce:{norm_granularity}:{s_date}:{e_date}:{service_filter or 'ALL'}:{region_filter or 'ALL'}"
+    try:
+        ctx = get_customer_context(db, user, connection_id=connection_id)
+    except ConnectionAccessDeniedError:
+        raise
+    except Exception as exc:
+        status, code, msg = classify_aws_error(exc)
+        return CostAnalysisResponse(
+            status=status,
+            data_origin="unavailable",
+            granularity=norm_granularity,
+            start_date=s_date,
+            end_date=e_date,
+            retrieved_at=utcnow_iso(),
+            message=msg,
+            error_code=code,
+        )
+
+    suffix = f"ce:{norm_granularity}:{s_date}:{e_date}:{service_filter or 'ALL'}:{region_filter or 'ALL'}"
     if not force_refresh:
-        cached = get_cached_payload(db, cache_key)
+        cached = get_cached_payload(db, user.id, ctx.connection.id, suffix)
         if cached:
             cached["data_origin"] = "aws_cached"
             return CostAnalysisResponse(**cached)
     else:
-        clear_cache_prefix(db, "ce:")
+        clear_tenant_cache(db, user.id, ctx.connection.id, suffix_prefix="ce:")
 
     try:
         # Cost Explorer endpoint lives in us-east-1 globally
-        ce = get_aws_client("ce", region="us-east-1")
+        ce = ctx.client("ce", region_override="us-east-1")
         ce_filter = _build_ce_filter(service_filter, region_filter)
 
         trend_kwargs: Dict[str, Any] = {
@@ -140,7 +167,6 @@ def get_cost_analysis(
                 )
             )
 
-        # Service breakdown for the selected window
         svc_kwargs: Dict[str, Any] = {
             "TimePeriod": {"Start": s_date, "End": e_date},
             "Granularity": "MONTHLY",
@@ -170,7 +196,6 @@ def get_cost_analysis(
             for k, v in sorted(svc_totals.items(), key=lambda x: x[1], reverse=True)
         ]
 
-        # Region breakdown for the selected window
         reg_kwargs: Dict[str, Any] = {
             "TimePeriod": {"Start": s_date, "End": e_date},
             "Granularity": "MONTHLY",
@@ -199,10 +224,8 @@ def get_cost_analysis(
             for k, v in sorted(reg_totals.items(), key=lambda x: x[1], reverse=True)
         ]
 
-        # Current Month vs Previous Month actual comparison
         today = date.today()
         cur_start = today.replace(day=1)
-        prev_end = cur_start
         prev_start = (cur_start - timedelta(days=1)).replace(day=1)
         tomorrow = today + timedelta(days=1)
 
@@ -211,10 +234,9 @@ def get_cost_analysis(
             Granularity="MONTHLY",
             Metrics=["UnblendedCost"],
         )
-        mom_rows = mom_resp.get("ResultsByTime", [])
         prev_month_spend: Optional[float] = None
         cur_month_spend: Optional[float] = None
-        for r in mom_rows:
+        for r in mom_resp.get("ResultsByTime", []):
             p_start = r["TimePeriod"]["Start"]
             amt = round(float(r["Total"]["UnblendedCost"]["Amount"]), 4)
             if p_start == prev_start.isoformat():
@@ -229,14 +251,14 @@ def get_cost_analysis(
             if prev_month_spend > 0:
                 delta_pct = round((delta / prev_month_spend) * 100.0, 2)
 
-        _persist_cost_trends(db, norm_granularity, trends)
+        _persist_cost_trends(db, user.id, ctx.connection.id, norm_granularity, trends)
 
         ttl = get_settings().cost_explorer_cache_ttl_seconds
         status = "ok" if (trends or by_service) else "empty"
         message = (
             f"Loaded actual AWS Cost Explorer billing data ({norm_granularity}) from {s_date} to {e_date}."
             if status == "ok"
-            else "Cost Explorer returned no billing records for this period (data may be delayed up to 24h after activation or account usage)."
+            else "Cost Explorer returned no billing records for this period (data may be delayed up to 24h after activation or usage)."
         )
 
         payload = CostAnalysisResponse(
@@ -253,19 +275,19 @@ def get_cost_analysis(
             total_period_spend=total_period,
             retrieved_at=utcnow_iso(),
             message=message,
-            cache_note=f"Cached for {ttl // 3600}h to minimize AWS Cost Explorer API fees ($0.01/request).",
+            cache_note=f"Cached per tenant for {ttl // 3600}h to minimize AWS Cost Explorer API fees ($0.01/request).",
             trends=trends,
             by_service=by_service,
             by_region=by_region,
         ).model_dump()
-        set_cached_payload(db, cache_key, payload, ttl)
+        set_cached_payload(db, user.id, ctx.connection.id, suffix, payload, ttl)
         return CostAnalysisResponse(**payload)
 
     except Exception as exc:
         status, code, msg = classify_aws_error(exc)
         if code == "DataUnavailableException":
             msg = "AWS Cost Explorer data is not yet available (new accounts or newly enabled Cost Explorer may take up to 24 hours to populate)."
-        logger.warning("Cost Explorer query failed (%s): %s", code, msg)
+        logger.warning("Cost Explorer query failed for user=%s (%s): %s", user.id, code, msg)
         return CostAnalysisResponse(
             status=status,
             data_origin="unavailable",
