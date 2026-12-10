@@ -125,7 +125,7 @@ def test_v1_to_v2_migration_preserves_admin(tmp_path):
     with eng.begin() as conn:
         conn.execute(
             text(
-                "CREATE TABLE users (id INTEGER PRIMARY KEY, username VARCHAR(64) UNIQUE, password_hash VARCHAR(256), role VARCHAR(32), is_active BOOLEAN, created_at DATETIME)"
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE, password_hash VARCHAR(256) NOT NULL, role VARCHAR(32) NOT NULL, is_active BOOLEAN NOT NULL, created_at DATETIME)"
             )
         )
         conn.execute(
@@ -137,9 +137,15 @@ def test_v1_to_v2_migration_preserves_admin(tmp_path):
 
     migrate_v1_to_v2(eng)
 
-    with eng.connect() as conn:
+    with eng.begin() as conn:
         row = conn.execute(text("SELECT id, username, role, account_status FROM users WHERE id = 1")).fetchone()
         assert row == (1, "admin", "admin", "active")
+        # Verify Cognito user with NULL password_hash can now be inserted cleanly
+        conn.execute(
+            text(
+                "INSERT INTO users (username, cognito_sub, email, password_hash, role, account_status, is_active) VALUES ('cognito@example.com', 'sub-123', 'cognito@example.com', NULL, 'user', 'active', 1)"
+            )
+        )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
         assert "aws_connections" in tables
         assert "resource_cache" in tables
