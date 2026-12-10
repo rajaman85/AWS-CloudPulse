@@ -1,11 +1,40 @@
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Copy, ExternalLink, Lock, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, CheckCircle2, Copy, Download, ExternalLink, Lock, ShieldCheck, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useAppSession } from "../lib/demoContext";
 import type { ConnectionSummary, OnboardingStartResponse } from "../types/api";
 import { PageHeader, ResourceStateBadge, formatDate } from "../components/StatusPrimitives";
 
 const REGIONS = ["ap-south-1", "us-east-1", "us-west-2", "eu-west-1", "ap-southeast-1"];
+
+async function copyTextReliably(text: string): Promise<boolean> {
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below for HTTP origins
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "-9999px";
+  textarea.style.left = "-9999px";
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  textarea.setSelectionRange(0, textarea.value.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(textarea);
+  return ok;
+}
 
 export function ConnectAwsPage({
   initialDraft,
@@ -24,7 +53,8 @@ export function ConnectAwsPage({
   const [verifiedConn, setVerifiedConn] = useState<ConnectionSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [toastPopup, setToastPopup] = useState<{ title: string; detail: string } | null>(null);
 
   const loadConnections = async () => {
     try {
@@ -42,6 +72,13 @@ export function ConnectAwsPage({
     loadConnections();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const showToast = (title: string, detail: string) => {
+    setToastPopup({ title, detail });
+    setTimeout(() => {
+      setToastPopup((prev) => (prev?.title === title && prev?.detail === detail ? null : prev));
+    }, 3200);
+  };
 
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,6 +112,7 @@ export function ConnectAwsPage({
       setVerifiedConn(res);
       setOnboarding(null);
       await loadConnections();
+      showToast("AWS ACCOUNT CONNECTED", `Verified IAM role for account ${res.aws_account_id_masked}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "STS AssumeRole verification failed.");
     } finally {
@@ -96,14 +134,60 @@ export function ConnectAwsPage({
     }
   };
 
-  const copyText = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedMsg(`${label.toUpperCase()} COPIED`);
-    setTimeout(() => setCopiedMsg(null), 2000);
+  const handleCopy = async (text: string, key: string, label: string) => {
+    const ok = await copyTextReliably(text);
+    if (ok) {
+      setCopiedKey(key);
+      showToast("COPIED TO CLIPBOARD", `${label} copied successfully.`);
+      setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } else {
+      setError(`Browser blocked clipboard copy for ${label}. Please select and copy manually.`);
+    }
+  };
+
+  const handleSaveYaml = () => {
+    if (!onboarding) return;
+    const blob = new Blob([onboarding.cloudformation_template_yaml], { type: "application/x-yaml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cloudpulse-customer-role.yaml";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast("YAML FILE SAVED", "Downloaded cloudpulse-customer-role.yaml for CloudFormation upload.");
   };
 
   return (
     <div className="space-y-6">
+      {/* Floating Neo-Brutalist Verification Popup Toast */}
+      {toastPopup && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-50 flex max-w-sm items-start gap-3 rounded-2xl border-2 border-[#000000] bg-[#ffe17c] p-4 text-[#000000] shadow-[8px_8px_0px_0px_#000000]"
+        >
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-2 border-[#000000] bg-[#000000] text-[#ffe17c]">
+            <Check className="h-4 w-4 stroke-[3]" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="font-display text-sm font-extrabold uppercase tracking-tight">{toastPopup.title}</div>
+            <div className="mt-0.5 text-xs font-bold">{toastPopup.detail}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastPopup(null)}
+            className="rounded-lg border-2 border-[#000000] bg-[#ffffff] p-1 text-[#000000]"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <PageHeader
         title="CONNECT AWS ACCOUNT"
         subtitle="Zero-key Cross-Account IAM Role onboarding via AWS STS AssumeRole + unique ExternalId."
@@ -111,11 +195,6 @@ export function ConnectAwsPage({
 
       {error && (
         <div className="nb-card bg-[#171e19] px-4 py-3 text-sm font-bold text-[#ffe17c]">{error}</div>
-      )}
-      {copiedMsg && (
-        <div className="nb-card bg-[#b7c6c2] px-4 py-2 text-xs font-extrabold uppercase text-[#000000]">
-          {copiedMsg}
-        </div>
       )}
 
       {/* Step 1: Explanation */}
@@ -239,10 +318,21 @@ export function ConnectAwsPage({
                   <span className="truncate">{onboarding.platform_role_arn}</span>
                   <button
                     type="button"
-                    onClick={() => copyText(onboarding.platform_role_arn, "Platform Role ARN")}
-                    className="nb-btn nb-btn-white px-2 py-1 text-[11px]"
+                    onClick={() => handleCopy(onboarding.platform_role_arn, "platform-arn", "CloudPulse Platform Role ARN")}
+                    className={`nb-btn shrink-0 px-2.5 py-1 text-[11px] uppercase ${
+                      copiedKey === "platform-arn" ? "nb-btn-yellow" : "nb-btn-white"
+                    }`}
+                    title="Copy Platform Role ARN"
                   >
-                    <Copy className="h-3 w-3" />
+                    {copiedKey === "platform-arn" ? (
+                      <>
+                        <Check className="h-3 w-3 stroke-[3]" /> COPIED
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" /> COPY
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -252,25 +342,56 @@ export function ConnectAwsPage({
                   <span className="truncate">{onboarding.external_id}</span>
                   <button
                     type="button"
-                    onClick={() => copyText(onboarding.external_id, "ExternalId")}
-                    className="nb-btn nb-btn-white px-2 py-1 text-[11px]"
+                    onClick={() => handleCopy(onboarding.external_id, "external-id", "Unique ExternalId")}
+                    className={`nb-btn shrink-0 px-2.5 py-1 text-[11px] uppercase ${
+                      copiedKey === "external-id" ? "nb-btn-sage" : "nb-btn-white"
+                    }`}
+                    title="Copy ExternalId"
                   >
-                    <Copy className="h-3 w-3" />
+                    {copiedKey === "external-id" ? (
+                      <>
+                        <Check className="h-3 w-3 stroke-[3]" /> COPIED
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" /> COPY
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
             </div>
 
             <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs font-bold uppercase">
-                <span>Inspectable CloudFormation YAML (`cloudpulse-customer-role.yaml`)</span>
-                <button
-                  type="button"
-                  onClick={() => copyText(onboarding.cloudformation_template_yaml, "CloudFormation YAML")}
-                  className="nb-btn nb-btn-sage px-2.5 py-1 text-[11px]"
-                >
-                  <Copy className="h-3 w-3" /> COPY YAML
-                </button>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase">
+                <span>Inspectable CloudFormation YAML (cloudpulse-customer-role.yaml)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(onboarding.cloudformation_template_yaml, "cfn-yaml", "CloudFormation YAML")}
+                    className={`nb-btn px-3 py-1.5 text-[11px] uppercase ${
+                      copiedKey === "cfn-yaml" ? "nb-btn-yellow" : "nb-btn-sage"
+                    }`}
+                  >
+                    {copiedKey === "cfn-yaml" ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 stroke-[3]" /> COPIED YAML
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" /> COPY YAML
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveYaml}
+                    className="nb-btn nb-btn-yellow px-3 py-1.5 text-[11px] uppercase"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    SAVE YAML FILE
+                  </button>
+                </div>
               </div>
               <pre className="max-h-64 overflow-auto rounded-xl border-2 border-[#000000] bg-[#171e19] p-4 font-mono text-[11px] text-[#ffe17c]">
                 {onboarding.cloudformation_template_yaml}

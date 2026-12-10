@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -133,8 +134,12 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     identifier = body.username.strip()
     settings = get_settings()
 
-    # 1. Preserved local administrator login (never stored in Cognito, preserves existing admin role)
-    local_user = db.query(User).filter(User.username == identifier, User.password_hash.is_not(None)).first()
+    # 1. Preserved local administrator login (case-insensitive username, never stored in Cognito)
+    local_user = (
+        db.query(User)
+        .filter(func.lower(User.username) == identifier.lower(), User.password_hash.is_not(None))
+        .first()
+    )
     if local_user is not None:
         if not local_user.is_active or not verify_password(body.password, local_user.password_hash or ""):
             db.add(AuditLog(user_id=local_user.id, actor=identifier, action="login", status="failed", detail="Invalid admin password"))
