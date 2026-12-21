@@ -220,3 +220,271 @@ class AuditLog(Base):
     status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
     detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# CloudPulse V3 Advanced FinOps Models
+# ---------------------------------------------------------------------------
+
+
+class ArchitectureProject(Base):
+    """Saved Architecture Cost Twin design scoped to a single authenticated user."""
+
+    __tablename__ = "architecture_projects"
+    __table_args__ = (
+        Index("ix_arch_proj_user_updated", "user_id", "updated_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    aws_connection_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("aws_connections.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    region: Mapped[str] = mapped_column(String(32), default="ap-south-1", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="draft", nullable=False)
+    last_estimated_monthly_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    components: Mapped[list["ArchitectureComponent"]] = relationship(
+        "ArchitectureComponent", back_populates="project", cascade="all, delete-orphan"
+    )
+    connections: Mapped[list["ArchitectureConnection"]] = relationship(
+        "ArchitectureConnection", back_populates="project", cascade="all, delete-orphan"
+    )
+
+
+class ArchitectureComponent(Base):
+    """Individual AWS service node within an Architecture Cost Twin project."""
+
+    __tablename__ = "architecture_components"
+    __table_args__ = (
+        UniqueConstraint("project_id", "node_key", name="uq_arch_component_node"),
+        Index("ix_arch_comp_proj_user", "project_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("architecture_projects.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    node_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    service_type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    region: Mapped[str] = mapped_column(String(32), default="ap-south-1", nullable=False)
+    pos_x: Mapped[float] = mapped_column(Float, default=80.0, nullable=False)
+    pos_y: Mapped[float] = mapped_column(Float, default=80.0, nullable=False)
+    config_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    project: Mapped["ArchitectureProject"] = relationship("ArchitectureProject", back_populates="components")
+
+
+class ArchitectureConnection(Base):
+    """Directed visual/logical link between two ArchitectureComponent nodes."""
+
+    __tablename__ = "architecture_connections"
+    __table_args__ = (
+        UniqueConstraint("project_id", "source_node_key", "target_node_key", name="uq_arch_edge"),
+        Index("ix_arch_edge_proj_user", "project_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("architecture_projects.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    source_node_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_node_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    relationship_label: Mapped[str] = mapped_column(String(64), default="routes_to", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    project: Mapped["ArchitectureProject"] = relationship("ArchitectureProject", back_populates="connections")
+
+
+class ArchitectureCostEstimate(Base):
+    """Persisted cost estimate snapshot for an Architecture Cost Twin project."""
+
+    __tablename__ = "architecture_cost_estimates"
+    __table_args__ = (
+        Index("ix_arch_est_proj", "project_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("architecture_projects.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    total_monthly_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    total_annual_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="USD", nullable=False)
+    pricing_source: Mapped[str] = mapped_column(String(64), nullable=False)
+    breakdown_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ArchitectureEstimateAssumption(Base):
+    """Explicit assumption attached to a persisted ArchitectureCostEstimate."""
+
+    __tablename__ = "architecture_estimate_assumptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    estimate_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("architecture_cost_estimates.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    component_node_key: Mapped[str] = mapped_column(String(64), default="GLOBAL", nullable=False)
+    service_type: Mapped[str] = mapped_column(String(32), default="architecture", nullable=False)
+    assumption_text: Mapped[str] = mapped_column(Text, nullable=False)
+    pricing_source: Mapped[str] = mapped_column(String(64), default="fallback_estimate", nullable=False)
+
+
+class ArchitectureActualComparison(Base):
+    """Saved Planned vs Actual Cost Explorer comparison snapshot."""
+
+    __tablename__ = "architecture_actual_comparisons"
+    __table_args__ = (
+        Index("ix_arch_cmp_proj_user", "project_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("architecture_projects.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    aws_connection_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("aws_connections.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    billing_period_start: Mapped[str] = mapped_column(String(32), nullable=False)
+    billing_period_end: Mapped[str] = mapped_column(String(32), nullable=False)
+    planned_monthly_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    actual_spend_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    forecast_spend_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    difference_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    deviation_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    comparison_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class BillingInvestigation(Base):
+    """Persisted Bill Detective AI billing investigation scoped to an authenticated user."""
+
+    __tablename__ = "billing_investigations"
+    __table_args__ = (
+        Index("ix_bill_inv_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    aws_connection_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("aws_connections.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    main_finding: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    relevant_services_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    possible_causes_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    recommended_actions_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    confidence_level: Mapped[str] = mapped_column(String(32), default="medium", nullable=False)
+    engine_mode: Mapped[str] = mapped_column(String(32), default="deterministic_rules", nullable=False)
+    data_origin: Mapped[str] = mapped_column(String(32), default="unavailable", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class BudgetRecord(Base):
+    """User-managed Smart Budget Guardian budget definition."""
+
+    __tablename__ = "budgets"
+    __table_args__ = (
+        Index("ix_budget_user_active", "user_id", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    aws_connection_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("aws_connections.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    monthly_limit_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="USD", nullable=False)
+    period_type: Mapped[str] = mapped_column(String(32), default="MONTHLY", nullable=False)
+    email_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    in_app_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    thresholds: Mapped[list["BudgetThreshold"]] = relationship(
+        "BudgetThreshold", back_populates="budget", cascade="all, delete-orphan"
+    )
+
+
+class BudgetThreshold(Base):
+    """Custom alert threshold attached to a Smart Budget Guardian budget."""
+
+    __tablename__ = "budget_thresholds"
+    __table_args__ = (
+        UniqueConstraint("budget_id", "threshold_pct", "metric_type", name="uq_budget_threshold"),
+        Index("ix_budget_thresh_user", "budget_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    budget_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("budgets.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    threshold_pct: Mapped[float] = mapped_column(Float, nullable=False)
+    metric_type: Mapped[str] = mapped_column(String(32), default="ACTUAL", nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    budget: Mapped["BudgetRecord"] = relationship("BudgetRecord", back_populates="thresholds")
+
+
+class NotificationRecord(Base):
+    """Tenant-scoped in-app notifications generated by Smart Budget Guardian."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notif_user_read_created", "user_id", "is_read", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    aws_connection_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("aws_connections.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    budget_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("budgets.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    category: Mapped[str] = mapped_column(String(64), default="budget_threshold", nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), default="warning", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    dedupe_key: Mapped[str | None] = mapped_column(String(192), index=True, nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)

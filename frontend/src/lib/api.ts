@@ -175,4 +175,118 @@ export const api = {
 
   // Admin Ops
   adminDashboard: () => request<import("../types/api").AdminDashboardResponse>("/admin/dashboard"),
+
+  // Architecture Cost Twin
+  archCatalog: () => request<import("../types/api").ArchCatalogResponse>("/architectures/catalog"),
+  archEstimate: (region: string, components: import("../types/api").ArchComponent[]) =>
+    request<import("../types/api").ArchitectureEstimate>("/architectures/estimate", {
+      method: "POST",
+      body: JSON.stringify({ region, components }),
+    }),
+  archCompare: (payload: {
+    baseline_name: string;
+    baseline_components: import("../types/api").ArchComponent[];
+    candidate_name: string;
+    candidate_components: import("../types/api").ArchComponent[];
+  }) =>
+    request<import("../types/api").ArchCompareResponse>("/architectures/compare", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  archProjects: () => request<import("../types/api").ArchProjectSummary[]>("/architectures"),
+  archGetProject: (id: number) => request<import("../types/api").ArchProjectDetail>(`/architectures/${id}`),
+  archCreateProject: (payload: {
+    name: string;
+    description: string;
+    region: string;
+    aws_connection_id?: number | null;
+    components: import("../types/api").ArchComponent[];
+    connections: import("../types/api").ArchConnection[];
+  }) =>
+    request<import("../types/api").ArchProjectDetail>("/architectures", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  archUpdateProject: (
+    id: number,
+    payload: {
+      name?: string;
+      description?: string;
+      region?: string;
+      aws_connection_id?: number | null;
+      components?: import("../types/api").ArchComponent[];
+      connections?: import("../types/api").ArchConnection[];
+    }
+  ) =>
+    request<import("../types/api").ArchProjectDetail>(`/architectures/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  archDeleteProject: (id: number) =>
+    request<{ deleted: boolean; project_id: number }>(`/architectures/${id}`, { method: "DELETE" }),
+  archPlannedVsActual: (
+    id: number,
+    payload: { connection_id?: number | null; billing_period_start?: string; billing_period_end?: string; demo?: boolean }
+  ) =>
+    request<import("../types/api").PlannedVsActualResponse>(`/architectures/${id}/planned-vs-actual`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Bill Detective AI
+  billDetectiveOverview: (demo = false, connectionId?: number | null) => {
+    const qs = new URLSearchParams();
+    if (demo) qs.set("demo", "true");
+    if (connectionId) qs.set("connection_id", String(connectionId));
+    return request<import("../types/api").BillingOverview>(`/bill-detective/overview?${qs.toString()}`);
+  },
+  billDetectiveInvestigate: (payload: { question: string; connection_id?: number | null; demo?: boolean }) =>
+    request<import("../types/api").InvestigationResult>("/bill-detective/investigate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  billDetectiveHistory: () =>
+    request<import("../types/api").InvestigationResult[]>("/bill-detective/history"),
+  billDetectiveDeleteHistory: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/bill-detective/history/${id}`, { method: "DELETE" }),
+
+  // Smart Budget Guardian & In-App Notifications
+  guardianOverview: (demo = false) =>
+    request<import("../types/api").GuardianOverview>(`/budgets/guardian?demo=${demo}`),
+  guardianCreateBudget: (payload: {
+    name: string;
+    monthly_limit_usd: number;
+    aws_connection_id?: number | null;
+    email_alerts_enabled?: boolean;
+    in_app_alerts_enabled?: boolean;
+    thresholds?: { threshold_pct: number; metric_type: "ACTUAL" | "FORECASTED"; is_enabled?: boolean }[];
+  }) =>
+    request<{ id: number; name: string; monthly_limit_usd: number }>("/budgets/guardian", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  guardianUpdateBudget: (
+    id: number,
+    payload: {
+      name?: string;
+      monthly_limit_usd?: number;
+      aws_connection_id?: number | null;
+      email_alerts_enabled?: boolean;
+      in_app_alerts_enabled?: boolean;
+      is_active?: boolean;
+      thresholds?: { threshold_pct: number; metric_type: "ACTUAL" | "FORECASTED"; is_enabled?: boolean }[];
+    }
+  ) =>
+    request<{ id: number; name: string; monthly_limit_usd: number; is_active: boolean }>(`/budgets/guardian/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  guardianDeleteBudget: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/budgets/guardian/${id}`, { method: "DELETE" }),
+  guardianNotifications: () =>
+    request<import("../types/api").NotificationFeed>("/budgets/notifications"),
+  guardianMarkNotificationRead: (id: number) =>
+    request<import("../types/api").NotificationItem>(`/budgets/notifications/${id}/read`, { method: "POST" }),
+  guardianMarkAllNotificationsRead: () =>
+    request<{ marked_read: number }>("/budgets/notifications/read-all", { method: "POST" }),
 };

@@ -147,6 +147,11 @@ export function OverviewPage() {
               ? `${formatUsd(costs.current_month_spend)} /mo`
               : "UNAVAILABLE"}
           </div>
+          {(costs.credits_applied_current_month ?? 0) > 0 && (
+            <div className="mt-1 font-mono text-[11px] font-bold text-[#000000]/80">
+              CREDITS USED: -{formatUsd(costs.credits_applied_current_month)} &middot; NET BILLED: {formatUsd(costs.net_current_month_spend ?? 0)}
+            </div>
+          )}
           <div className="mt-3">
             <span className="nb-badge bg-[#ffe17c]">{momLabel}</span>
           </div>

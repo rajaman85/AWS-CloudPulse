@@ -75,3 +75,42 @@ CloudPulse/
    npm run build
    npm run dev
    ```
+
+---
+
+## Advanced FinOps Capabilities (V3 Upgrade)
+
+1. **Architecture Cost Twin (`/architecture-twin`):**
+   - Visual node-and-edge canvas supporting **EC2**, **S3**, **RDS**, **Lambda**, **EBS**, **Application Load Balancer (ALB)**, and **CloudFront**.
+   - Live AWS Price List Query API integration (`pricing:GetProducts` via `us-east-1` platform role) with clearly labeled fallback estimates (`fallback_estimate`) and itemized compute/storage/request/transfer assumptions.
+   - Automatic architecture optimization suggestions (Graviton migrations, `gp2 -> gp3`, S3 Infrequent Access tiering, RDS Multi-AZ evaluation, Lambda vs EC2 comparison), A/B config comparison, and Planned vs Actual Cost Explorer tracking.
+2. **Bill Detective AI (`/bill-detective`):**
+   - Cost Explorer billing overview (MTD vs previous month, % delta, top services, daily trend, Cost Explorer forecast, and MoM service cost increases) with incomplete/24h-lag notices.
+   - Deterministic rules-based natural language investigation engine answering spending questions with grounded evidence, possible causes, actionable steps, and tenant-isolated investigation history.
+3. **Smart Budget Guardian (`/budgets`):**
+   - Tenant-isolated monthly budget CRUD with customizable percentage thresholds (`50%`, `80%`, `100%` defaults + custom `ACTUAL` / `FORECASTED` triggers).
+   - Transparent rolling-average (`rolling_7d_average`) / linear MTD run-rate forecasting, daily spend anomaly detection, service-growth alerts, and persisted In-App Notifications surfaced in both the top navigation bell and Budget Guardian feed.
+
+---
+
+## Environment Variables & External Integrations
+
+See `.env.example` for placeholder defaults:
+- **Core & Auth (Required in Production):** `APP_ENV`, `SECRET_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `COOKIE_SECURE`, `CORS_ORIGINS`, `DATABASE_URL`
+- **AWS Platform & Cognito (Required for Live AWS / Cognito):** `AWS_REGION`, `CLOUDPULSE_PLATFORM_ROLE_ARN`, `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, `COGNITO_APP_CLIENT_SECRET`
+- **Optional Paid APIs:** None required or enabled by default. Bill Detective runs deterministically without external LLM keys, and Budget Guardian delivers in-app alerts without requiring paid SMTP/SES services.
+
+## AWS IAM Permissions Used
+
+- **EC2 Platform Role (`deployment/iam/CloudPulse-ReadOnly-Policy.json`):** `sts:AssumeRole`, `sts:GetCallerIdentity`, `pricing:GetProducts`.
+- **Customer Cross-Account Role (`deployment/cloudformation/cloudpulse-customer-role.yaml`):** Read-only EC2/S3/RDS/Lambda/CloudWatch/Budgets + Cost Explorer (`ce:GetCostAndUsage`, `ce:GetCostForecast`, `ce:GetDimensionValues`) + `pricing:GetProducts` + `sts:GetCallerIdentity` protected by `sts:ExternalId`. No `AdministratorAccess` or destructive permissions are requested.
+
+## Upgrading Existing EC2 Deployment (Non-Destructive)
+
+Database schema additions (`architecture_projects`, `architecture_components`, `architecture_connections`, `architecture_cost_estimates`, `architecture_estimate_assumptions`, `architecture_actual_comparisons`, `billing_investigations`, `budgets`, `budget_thresholds`, `notifications`) are created automatically and non-destructively at startup via `Base.metadata.create_all(bind=engine)` without altering existing users or AWS connections.
+
+After approval to deploy to the existing EC2 host:
+1. Back up SQLite DB: `/opt/cloudpulse/deployment/scripts/backup_sqlite.sh`
+2. Build frontend (`npm run build`) and copy `frontend/dist/*` to `/var/www/cloudpulse/`
+3. Sync `backend/app/*` to `/opt/cloudpulse/backend/app/` and restart `sudo systemctl restart cloudpulse`
+4. Verify `/api/health`, login, `/api/architectures/catalog`, `/api/bill-detective/overview`, and `/api/budgets/guardian`.

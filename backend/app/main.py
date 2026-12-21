@@ -10,7 +10,9 @@ from fastapi.responses import JSONResponse
 from app.api.routes import (
     account,
     admin,
+    architectures,
     auth,
+    bill_detective,
     budgets,
     connections,
     costs,
@@ -108,4 +110,6 @@ app.include_router(costs.router, prefix="/api")
 app.include_router(recommendations.router, prefix="/api")
 app.include_router(simulator.router, prefix="/api")
 app.include_router(budgets.router, prefix="/api")
+app.include_router(architectures.router, prefix="/api")
+app.include_router(bill_detective.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")

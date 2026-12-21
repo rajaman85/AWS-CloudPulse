@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   Bell,
+  Check,
   ChevronDown,
   FlaskConical,
   Globe,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAppSession } from "../lib/demoContext";
+import type { NotificationFeed } from "../types/api";
 import { CloudPulseLogoIcon, formatDate } from "./StatusPrimitives";
 
 const REGION_OPTIONS = [
@@ -36,9 +38,35 @@ export function Layout({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [regionOpen, setRegionOpen] = useState(false);
   const [acctOpen, setAcctOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFeed, setNotifFeed] = useState<NotificationFeed | null>(null);
+  const notifRef = useRef<HTMLDivElement | null>(null);
   const { user, isDemoMode, setDemoMode, connectionStatus, refreshConnectionStatus, globalSearch, setGlobalSearch } =
     useAppSession();
   const navigate = useNavigate();
+
+  const loadNotifications = async () => {
+    try {
+      setNotifFeed(await api.guardianNotifications());
+    } catch {
+      // ignore if endpoint unavailable briefly
+    }
+  };
+
+  useEffect(() => {
+    loadNotifications();
+  }, [isDemoMode]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [notifOpen]);
 
   const activeRegionCode = connectionStatus?.region || "ap-south-1";
   const activeRegionLabel =
@@ -47,11 +75,14 @@ export function Layout({
   const navItems = [
     { to: "/dashboard", label: "⚡ PULSE OVERVIEW" },
     { to: "/resources", label: "🔍 RESOURCE DISCOVERY" },
-    { to: "/costs", label: "💰 COST OPTIMIZER" },
-    { to: "/simulator", label: "📊 SAVINGS SIMULATOR" },
-    { to: "/budgets", label: "🔔 BUDGETS & ALERTS" },
-    { to: "/settings", label: "⚙️ AWS STS SETTINGS" },
-    { to: "/connect-aws", label: "🔗 CONNECT AWS ACCOUNT" },
+    { to: "/costs", label: "💰 COST EXPLORER" },
+    { to: "/recommendations", label: "💡 RECOMMENDATIONS" },
+    { to: "/architecture-twin", label: "📐 ARCHITECTURE TWIN" },
+    { to: "/bill-detective", label: "🕵️ BILL DETECTIVE" },
+    { to: "/budgets", label: "🛡️ BUDGET GUARDIAN" },
+    { to: "/simulator", label: "📊 COST SIMULATOR" },
+    { to: "/connect-aws", label: "🔗 AWS CONNECTIONS" },
+    { to: "/settings", label: "⚙️ SETTINGS" },
     ...(user.role === "admin" ? [{ to: "/admin", label: "🛡️ ADMIN OPERATIONS" }] : []),
   ];
 
@@ -290,16 +321,92 @@ export function Layout({
             )}
           </div>
 
-          {/* Notification Bell */}
-          <button
-            type="button"
-            onClick={() => navigate("/budgets")}
-            className="nb-btn nb-btn-white relative px-2.5 py-2"
-            title="Budgets & Alerts"
-          >
-            <Bell className="h-4 w-4" />
-            <span className="absolute -right-1 -top-1 h-3 w-3 rounded border-2 border-[#000000] bg-[#ffe17c]" />
-          </button>
+          {/* Notification Bell with Real Budget Guardian Feed */}
+          <div ref={notifRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !notifOpen;
+                setNotifOpen(next);
+                setRegionOpen(false);
+                setAcctOpen(false);
+                if (next) loadNotifications();
+              }}
+              className="nb-btn nb-btn-white relative px-2.5 py-2"
+              title="Notifications"
+              aria-label="Notifications"
+            >
+              <Bell className="h-4 w-4" />
+              {(notifFeed?.unread_count ?? 0) > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-md border-2 border-[#000000] bg-[#ffe17c] px-1 font-mono text-[10px] font-bold">
+                  {notifFeed?.unread_count}
+                </span>
+              )}
+            </button>
+            {notifOpen && (
+              <div className="nb-card-lg absolute right-0 mt-2 w-80 space-y-2 p-3 text-xs">
+                <div className="flex items-center justify-between border-b-2 border-[#000000] pb-2">
+                  <span className="font-display text-sm font-extrabold uppercase">NOTIFICATIONS ({notifFeed?.unread_count ?? 0})</span>
+                  {(notifFeed?.unread_count ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.guardianMarkAllNotificationsRead();
+                        await loadNotifications();
+                      }}
+                      className="font-bold underline"
+                    >
+                      MARK ALL READ
+                    </button>
+                  )}
+                </div>
+                {!notifFeed || notifFeed.items.length === 0 ? (
+                  <div className="py-4 text-center font-bold text-[#000000]/70">
+                    No notifications.
+                  </div>
+                ) : (
+                  <div className="max-h-64 space-y-2 overflow-y-auto">
+                    {notifFeed.items.slice(0, 6).map((n) => (
+                      <div
+                        key={n.id}
+                        className={`rounded-xl border-2 border-[#000000] p-2.5 ${
+                          n.is_read ? "bg-[#f4f4f5]" : "bg-[#ffe17c]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-bold">{n.title}</div>
+                          {!n.is_read && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.guardianMarkNotificationRead(n.id);
+                                await loadNotifications();
+                              }}
+                              className="rounded border-2 border-[#000000] bg-[#ffffff] p-0.5"
+                              title="Mark read"
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-1 text-[11px] font-medium">{n.message}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen(false);
+                    navigate("/budgets");
+                  }}
+                  className="nb-btn nb-btn-primary w-full py-1.5 text-[11px] uppercase"
+                >
+                  OPEN BUDGET GUARDIAN →
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* User Profile Pill */}
           <button

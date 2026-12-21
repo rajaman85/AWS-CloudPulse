@@ -129,14 +129,26 @@ export function CostAnalysisPage() {
       </div>
 
       {/* KPI Summary */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-4">
         <div className="nb-card p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase">CURRENT MONTH SPEND</span>
-            <OriginBadge origin={isDemoMode ? "demo" : data.data_origin} label={isDemoMode ? "DEMO DATA" : "ACTUAL BILLED"} />
+            <span className="text-xs font-bold uppercase">GROSS USAGE (MTD)</span>
+            <OriginBadge origin={isDemoMode ? "demo" : data.data_origin} label={isDemoMode ? "DEMO DATA" : "PRE-CREDIT"} />
           </div>
           <div className="mt-3 font-display text-3xl font-extrabold">
-            {formatUsd(data.current_month_spend, 4)}
+            {formatUsd(data.gross_current_month_spend ?? data.current_month_spend, 4)}
+          </div>
+        </div>
+        <div className="nb-card bg-[#b7c6c2] p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase">AWS CREDITS APPLIED</span>
+            <OriginBadge origin={isDemoMode ? "demo" : data.data_origin} />
+          </div>
+          <div className="mt-3 font-display text-3xl font-extrabold">
+            -{formatUsd(data.credits_applied_current_month ?? 0, 4)}
+          </div>
+          <div className="mt-1 font-mono text-[11px] font-bold">
+            NET INVOICE: {formatUsd(data.net_current_month_spend ?? 0, 4)}
           </div>
         </div>
         <div className="nb-card p-5">
@@ -156,6 +168,11 @@ export function CostAnalysisPage() {
           <div className="mt-3 font-display text-3xl font-extrabold">
             {formatUsd(data.total_period_spend, 4)}
           </div>
+          {(data.credits_applied_period ?? 0) > 0 && (
+            <div className="mt-1 font-mono text-[11px] font-bold">
+              CREDITS: -{formatUsd(data.credits_applied_period, 4)} &middot; NET: {formatUsd(data.net_period_spend ?? 0, 4)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -217,11 +234,18 @@ export function CostAnalysisPage() {
               </div>
               <div className="divide-y-2 divide-[#000000] border-t-2 border-[#000000] text-xs font-bold">
                 {data.by_service.map((s) => (
-                  <div key={s.service} className="flex items-center justify-between py-2.5">
+                  <div key={s.service} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <span>{s.service}</span>
-                    <span className="font-mono">
-                      {formatUsd(s.amount, 4)} ({s.percentage}%)
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 font-mono">
+                      <span>
+                        {formatUsd(s.amount, 4)} ({s.percentage}%)
+                      </span>
+                      {(s.credit_amount ?? 0) > 0 && (
+                        <span className="nb-badge bg-[#b7c6c2] text-[10px]">
+                          CREDITS -{formatUsd(s.credit_amount, 4)} &middot; NET {formatUsd(s.net_amount ?? 0, 4)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -236,11 +260,18 @@ export function CostAnalysisPage() {
           {data.by_region.length > 0 ? (
             <div className="divide-y-2 divide-[#000000] border-t-2 border-[#000000] text-xs font-bold">
               {data.by_region.map((r) => (
-                <div key={r.region} className="flex items-center justify-between py-3">
+                <div key={r.region} className="flex flex-wrap items-center justify-between gap-2 py-3">
                   <span className="font-mono">{r.region}</span>
-                  <span className="font-mono">
-                    {formatUsd(r.amount, 4)} ({r.percentage}%)
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 font-mono">
+                    <span>
+                      {formatUsd(r.amount, 4)} ({r.percentage}%)
+                    </span>
+                    {(r.credit_amount ?? 0) > 0 && (
+                      <span className="nb-badge bg-[#b7c6c2] text-[10px]">
+                        CREDITS -{formatUsd(r.credit_amount, 4)} &middot; NET {formatUsd(r.net_amount ?? 0, 4)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

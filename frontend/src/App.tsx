@@ -12,6 +12,8 @@ import { UtilizationPage } from "./pages/UtilizationPage";
 import { RecommendationsPage } from "./pages/RecommendationsPage";
 import { SimulatorPage } from "./pages/SimulatorPage";
 import { BudgetsPage } from "./pages/BudgetsPage";
+import { ArchitectureTwinPage } from "./pages/ArchitectureTwinPage";
+import { BillDetectivePage } from "./pages/BillDetectivePage";
 import { ConnectAwsPage } from "./pages/ConnectAwsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage";
@@ -87,6 +89,8 @@ export default function App() {
             <Route path="/utilization" element={<UtilizationPage />} />
             <Route path="/recommendations" element={<RecommendationsPage />} />
             <Route path="/simulator" element={<SimulatorPage />} />
+            <Route path="/architecture-twin" element={<ArchitectureTwinPage />} />
+            <Route path="/bill-detective" element={<BillDetectivePage />} />
             <Route path="/budgets" element={<BudgetsPage />} />
             <Route path="/connect-aws" element={<ConnectAwsPage initialDraft={stsDraft} />} />
             <Route path="/settings" element={<SettingsPage onAccountDeleted={() => setUser(null)} />} />
